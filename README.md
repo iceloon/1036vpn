@@ -24,7 +24,7 @@
 - **轻量**：app 本体约 0.6 MB，常驻内存约 11 MB，没有 Dock 图标。弹窗和设置窗口在单独的界面进程里，关掉就退出，不留内存
 - **两种模式**
   - **独立模式**：用 TUN 接管公司网段和内网域名，不需要其他软件
-  - **分流模式**：只开本机代理，交给 SFM / Clash 等软件按规则分流
+  - **分流模式**：和 SFM / Clash 等代理软件同时运行。app 只在本机开 SOCKS5 / HTTP 代理，不改系统路由和 DNS；代理软件把内网流量转给它，其他流量照旧走代理软件原来的规则
 - **规则来自服务器**：读取 VPN 服务器下发的内网网段和域名，再生成一段提示词，发给 AI agent 改代理软件配置
 - **断线自动重连**：会话过期被服务器断开后，自动重连 3 次
 - **一键更新**：从本仓库的 Releases 检查新版本，下载后校验 SHA-256 再替换
@@ -40,9 +40,10 @@
 | 内存占用 | **常驻约 11 MB**，界面打开时另占约 30 MB，关掉即释放 | 有用户反馈 EasyMonitor 长时间运行后超过 1 GB | 取决于 Docker 虚拟机配额 |
 | 断线自动重连 | **会话过期后自动重连 3 次** | — | — |
 | 分流 | **从服务器读取规则**，生成给 AI agent 的提示词 | 全局接管 | 提供代理端口，分流规则需自己写 |
+| 与代理软件共存 | **可以**：分流模式只开本机代理端口，Clash / SFM 开着 TUN 也能用 | 会接管路由和 DNS，与 Clash 等软件的 TUN 模式冲突，通常要先退出代理软件 | 可以，但 Clash 开 TUN 时可能要调整 DNS 劫持 |
 | Apple Silicon | **原生 arm64** | 视版本而定 | 原生镜像或 QEMU 模拟 |
 
-<sub>EasyConnect 和 docker-easyconnect 两列来自公开资料（[深信服官网的客户端下载页](https://support.sangfor.com.cn/productSoftware/list?product_id=20&category_id=56)、[Soulike's Blog](https://soulike.tech/article/64)、[Lufs's Blog](https://blog.isteed.cc/post/fuck-easyconnect-on-macos)、[CSDN](https://blog.csdn.net/MatrixGod/article/details/82689446)、[Docker Hub](https://hub.docker.com/r/hagb/docker-easyconnect/tags)），不同版本可能有差异；「—」表示没有查到公开说明。1036VPN 的独立模式首次连接需要一次管理员授权，用来写入一条只允许启动内核的 sudoers 规则。</sub>
+<sub>EasyConnect 和 docker-easyconnect 两列来自公开资料（[深信服官网的客户端下载页](https://support.sangfor.com.cn/productSoftware/list?product_id=20&category_id=56)、[Soulike's Blog](https://soulike.tech/article/64)、[Lufs's Blog](https://blog.isteed.cc/post/fuck-easyconnect-on-macos)、[CSDN](https://blog.csdn.net/MatrixGod/article/details/82689446)、[Docker Hub](https://hub.docker.com/r/hagb/docker-easyconnect/tags)、[clash-verge-rev #2573](https://github.com/clash-verge-rev/clash-verge-rev/issues/2573)、[docker-easyconnect #209](https://github.com/docker-easyconnect/docker-easyconnect/issues/209)），不同版本可能有差异；「—」表示没有查到公开说明。1036VPN 的独立模式首次连接需要一次管理员授权，用来写入一条只允许启动内核的 sudoers 规则。</sub>
 
 ## 截图
 
@@ -85,6 +86,8 @@ app 只在本机提供两个代理：
 SOCKS5  127.0.0.1:1080
 HTTP    127.0.0.1:1081
 ```
+
+这两个端口只监听本机，app 不改系统路由和 DNS，所以可以和 Clash、SFM 等代理软件同时开，包括它们的 TUN 模式。代理软件按规则把公司内网的流量转给这两个端口，其他流量照旧。
 
 在 设置 › 连接方式 里选「分流」，点「获取」，app 会登录一次，读取服务器下发的网段和域名，然后生成一段提示词。把提示词发给 Claude Code、Codex 等 AI agent，让它帮你修改代理软件的分流配置。
 
