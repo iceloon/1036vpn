@@ -34,7 +34,7 @@
 
 |  | **1036VPN** | EasyConnect 官方客户端 | docker-easyconnect |
 | --- | --- | --- | --- |
-| 安装体积 | **6.5 MB** 安装包，装好 14 MB（含内核） | 单位分发的 dmg | 镜像约 135–216 MB，另需 Docker Desktop |
+| 安装体积 | **6.5 MB** 安装包，装好约 15 MB（含内核） | macOS 安装包 125 MB（深信服官网，M7.6.8 及以上版本） | 镜像约 135–216 MB，另需 Docker Desktop |
 | 常驻后台 | **无**：内核只在连接时运行，退出 app 全部结束 | EasyMonitor、ECAgentProxy 以 root 常驻，结束后会被自动拉起 | 容器和 Docker 虚拟机常驻 |
 | 系统根证书 | **不安装** | 自动安装 Sangfor 根证书（系统和 Firefox），删除后会重新装回 | 不影响本机 |
 | 内存占用 | **常驻约 11 MB**，界面打开时另占约 30 MB，关掉即释放 | 有用户反馈 EasyMonitor 长时间运行后超过 1 GB | 取决于 Docker 虚拟机配额 |
@@ -42,7 +42,7 @@
 | 分流 | **从服务器读取规则**，生成给 AI agent 的提示词 | 全局接管 | 提供代理端口，分流规则需自己写 |
 | Apple Silicon | **原生 arm64** | 视版本而定 | 原生镜像或 QEMU 模拟 |
 
-<sub>EasyConnect 和 docker-easyconnect 两列来自公开资料（[Soulike's Blog](https://soulike.tech/article/64)、[Lufs's Blog](https://blog.isteed.cc/post/fuck-easyconnect-on-macos)、[CSDN](https://blog.csdn.net/MatrixGod/article/details/82689446)、[Docker Hub](https://hub.docker.com/r/hagb/docker-easyconnect/tags)），不同版本可能有差异；「—」表示没有查到公开说明。1036VPN 的独立模式首次连接需要一次管理员授权，用来写入一条只允许启动内核的 sudoers 规则。</sub>
+<sub>EasyConnect 和 docker-easyconnect 两列来自公开资料（[深信服官网的客户端下载页](https://support.sangfor.com.cn/productSoftware/list?product_id=20&category_id=56)、[Soulike's Blog](https://soulike.tech/article/64)、[Lufs's Blog](https://blog.isteed.cc/post/fuck-easyconnect-on-macos)、[CSDN](https://blog.csdn.net/MatrixGod/article/details/82689446)、[Docker Hub](https://hub.docker.com/r/hagb/docker-easyconnect/tags)），不同版本可能有差异；「—」表示没有查到公开说明。1036VPN 的独立模式首次连接需要一次管理员授权，用来写入一条只允许启动内核的 sudoers 规则。</sub>
 
 ## 截图
 
