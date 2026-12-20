@@ -28,17 +28,23 @@ define_class!(
         #[unsafe(method(openSettings:))]
         fn open_settings(&self, _s: Option<&AnyObject>) { ui::open_settings(0); }
         #[unsafe(method(openKernel:))]
-        fn open_kernel(&self, _s: Option<&AnyObject>) { ui::open_kernel_tab(); }
+        fn open_kernel(&self, _s: Option<&AnyObject>) { ui::open_kernel_section(); }
         #[unsafe(method(openLogs:))]
         fn open_logs(&self, _s: Option<&AnyObject>) { kernel::open_log(); }
         #[unsafe(method(quit:))]
         fn quit(&self, _s: Option<&AnyObject>) { ui::quit(); }
         #[unsafe(method(chooseCert:))]
         fn choose_cert(&self, _s: Option<&AnyObject>) { ui::choose_cert(); }
-        #[unsafe(method(chooseStandalone:))]
-        fn choose_standalone(&self, _s: Option<&AnyObject>) { ui::set_mode(true); }
-        #[unsafe(method(chooseSplit:))]
-        fn choose_split(&self, _s: Option<&AnyObject>) { ui::set_mode(false); }
+        #[unsafe(method(modeChanged:))]
+        fn mode_changed(&self, _s: Option<&AnyObject>) { ui::mode_changed(); }
+        #[unsafe(method(copySocks:))]
+        fn copy_socks(&self, _s: Option<&AnyObject>) { ui::copy_proxy(true); }
+        #[unsafe(method(copyHttp:))]
+        fn copy_http(&self, _s: Option<&AnyObject>) { ui::copy_proxy(false); }
+        #[unsafe(method(tick:))]
+        fn tick(&self, _s: Option<&AnyObject>) { ui::tick(); }
+        #[unsafe(method(settingsWillClose:))]
+        fn settings_will_close(&self, _s: Option<&AnyObject>) { ui::settings_will_close(); }
         #[unsafe(method(saveAccount:))]
         fn save_account(&self, _s: Option<&AnyObject>) { ui::save_account(); }
         #[unsafe(method(checkUpdate:))]

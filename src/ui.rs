@@ -1,4 +1,4 @@
-//! AppKit 界面：菜单栏图标 + 弹窗 + 设置窗口（账户 / 模式 / 内核）。
+//! AppKit 界面：菜单栏图标 + 状态优先的弹窗 + 单页滚动的设置窗口（改完自动保存）。
 
 use crate::prefs::{self, Account};
 use crate::state::{self, Phase, Update};
@@ -8,50 +8,54 @@ use objc2::runtime::Sel;
 use objc2::{sel, MainThreadMarker};
 use objc2_app_kit::*;
 use objc2_foundation::*;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::time::{Instant, SystemTime};
 
 struct Pop {
+    halo: Retained<NSBox>,
     icon: Retained<NSImageView>,
-    title: Retained<NSTextField>,
-    subtitle: Retained<NSTextField>,
-    toggle: Retained<NSSwitch>,
+    state: Retained<NSTextField>,
+    timer: Retained<NSTextField>,
+    meta: Retained<NSTextField>,
     message: Retained<NSTextField>,
-    info: Retained<NSStackView>,
-    server: Retained<NSTextField>,
+    action: Retained<NSButton>,
+    chips: Retained<NSStackView>,
+    socks: Retained<NSButton>,
+    http: Retained<NSButton>,
     update_btn: Retained<NSButton>,
 }
 
 struct Settings {
     window: Retained<NSWindow>,
-    tabs: Retained<NSTabViewController>,
+    doc: Retained<NSStackView>,
+    headings: Vec<Retained<NSTextField>>,
     server: Retained<NSTextField>,
     port: Retained<NSTextField>,
     username: Retained<NSTextField>,
     password: Retained<NSSecureTextField>,
     cert: Retained<NSTextField>,
     cert_pwd: Retained<NSSecureTextField>,
-    account_status: Retained<NSTextField>,
-    k_version: Retained<NSTextField>,
-    k_status: Retained<NSTextField>,
-    app_version: Retained<NSTextField>,
-    u_box: Retained<NSStackView>,
-    u_title: Retained<NSTextField>,
-    u_notes: Retained<NSTextField>,
-    progress: Retained<NSProgressIndicator>,
-    check_btn: Retained<NSButton>,
-    install_btn: Retained<NSButton>,
-    auto_check: Retained<NSSwitch>,
-    last_check: Retained<NSTextField>,
-    pages: Vec<Retained<NSStackView>>,
-    standalone: Retained<NSButton>,
-    split: Retained<NSButton>,
-    split_extra: Retained<NSStackView>,
-    rules_hint: Retained<NSTextField>,
+    account_note: Retained<NSTextField>,
+    mode_seg: Retained<NSSegmentedControl>,
+    mode_desc: Retained<NSTextField>,
+    rules_card: Retained<NSView>,
+    rules_sub: Retained<NSTextField>,
     prompt_scroll: Retained<NSScrollView>,
     prompt: Retained<NSTextView>,
     rules_status: Retained<NSTextField>,
     fetch_btn: Retained<NSButton>,
     copy_btn: Retained<NSButton>,
+    app_version: Retained<NSTextField>,
+    check_btn: Retained<NSButton>,
+    install_btn: Retained<NSButton>,
+    u_card: Retained<NSView>,
+    u_title: Retained<NSTextField>,
+    u_notes: Retained<NSTextField>,
+    progress: Retained<NSProgressIndicator>,
+    auto_check: Retained<NSSwitch>,
+    k_version: Retained<NSTextField>,
+    k_status: Retained<NSTextField>,
+    last_check: Retained<NSTextField>,
 }
 
 struct Ui {
@@ -61,10 +65,14 @@ struct Ui {
     popover: Retained<NSPopover>,
     pop: Pop,
     settings: Option<Settings>,
+    /// 弹窗打开时每秒刷新连接时长；弹窗关闭后自行停掉
+    ticker: RefCell<Option<Retained<NSTimer>>>,
 }
 
 thread_local! {
     static UI: RefCell<Option<Ui>> = const { RefCell::new(None) };
+    /// 最近一次「复制代理地址」的时间，用来短暂显示「已复制」
+    static COPIED: Cell<Option<(Instant, bool)>> = const { Cell::new(None) };
 }
 
 // ---------- 小工具 ----------
@@ -101,12 +109,26 @@ fn button(mtm: MainThreadMarker, title: &str, target: &Target, action: Sel) -> R
     unsafe { NSButton::buttonWithTitle_target_action(&ns(title), Some(target), Some(action), mtm) }
 }
 
-fn menu_button(mtm: MainThreadMarker, title: &str, target: &Target, action: Sel) -> Retained<NSButton> {
+/// 无边框、强调色文字的按钮（像链接）
+fn link(mtm: MainThreadMarker, title: &str, target: &Target, action: Sel) -> Retained<NSButton> {
     let b = button(mtm, title, target, action);
     b.setBordered(false);
-    b.setAlignment(NSTextAlignment::Left);
-    b.setFont(Some(&NSFont::systemFontOfSize(13.0)));
-    b.heightAnchor().constraintEqualToConstant(22.0).setActive(true);
+    b.setContentTintColor(Some(&NSColor::linkColor()));
+    b
+}
+
+fn icon_button(mtm: MainThreadMarker, sym: &str, tip: &str, target: &Target, action: Sel) -> Retained<NSButton> {
+    let img = symbol(sym).unwrap_or_else(|| NSImage::new());
+    let b = unsafe { NSButton::buttonWithImage_target_action(&img, Some(target), Some(action), mtm) };
+    b.setBordered(false);
+    b.setSymbolConfiguration(Some(&NSImageSymbolConfiguration::configurationWithPointSize_weight(
+        15.0,
+        unsafe { NSFontWeightRegular },
+    )));
+    b.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
+    b.setToolTip(Some(&ns(tip)));
+    width(&b, 34.0);
+    b.heightAnchor().constraintEqualToConstant(28.0).setActive(true);
     b
 }
 
@@ -150,21 +172,21 @@ fn symbol(name: &str) -> Option<Retained<NSImage>> {
     NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns(name), None)
 }
 
-fn input(mtm: MainThreadMarker, w: f64) -> Retained<NSTextField> {
-    let f = NSTextField::textFieldWithString(&ns(""), mtm);
-    width(&f, w);
-    f
-}
-
 fn on_off(b: bool) -> NSControlStateValue {
     if b { NSControlStateValueOn } else { NSControlStateValueOff }
 }
 
+fn weight_font(size: f64, semibold: bool) -> Retained<NSFont> {
+    NSFont::systemFontOfSize_weight(size, unsafe { if semibold { NSFontWeightSemibold } else { NSFontWeightRegular } })
+}
+
 /// 设置页统一宽度与内边距
-const PAGE_W: f64 = 520.0;
-const PAGE_PAD: f64 = 20.0;
-/// 卡片内容宽度（页宽 − 两侧页边距 − 两侧卡片内边距）
-const CARD_INNER: f64 = PAGE_W - 2.0 * PAGE_PAD - 28.0;
+const PAGE_W: f64 = 560.0;
+const PAGE_PAD: f64 = 24.0;
+/// 分组内容宽度（页宽 − 两侧页边距 − 两侧分组内边距）
+const CARD_INNER: f64 = PAGE_W - 2.0 * PAGE_PAD - 32.0;
+/// 设置窗口最大高度，超出部分滚动
+const WIN_MAX_H: f64 = 640.0;
 
 /// 让 child 四边贴住 parent
 fn pin(parent: &NSView, child: &NSView) {
@@ -180,7 +202,7 @@ fn pin(parent: &NSView, child: &NSView) {
     }
 }
 
-/// 圆角分组卡片（系统设置风格）；separated 时行间加分隔线。
+/// 圆角分组（系统设置风格）；separated 时行间加分隔线。
 /// NSBox 只当背景，高度由里面的 stack 决定。
 fn card(mtm: MainThreadMarker, rows: &[&NSView], separated: bool) -> Retained<NSView> {
     let seps: Vec<Retained<NSBox>> = (1..rows.len()).map(|_| separator(mtm)).collect();
@@ -191,17 +213,17 @@ fn card(mtm: MainThreadMarker, rows: &[&NSView], separated: bool) -> Retained<NS
         }
         views.push(r);
     }
-    let st = stack(mtm, &views, true, if separated { 9.0 } else { 6.0 });
-    st.setEdgeInsets(NSEdgeInsets { top: 11.0, left: 14.0, bottom: 11.0, right: 14.0 });
+    let st = stack(mtm, &views, true, if separated { 10.0 } else { 8.0 });
+    st.setEdgeInsets(NSEdgeInsets { top: 10.0, left: 16.0, bottom: 10.0, right: 16.0 });
     for v in &views {
-        fill(&st, v, 28.0);
+        fill(&st, v, 32.0);
     }
     let bg = NSBox::new(mtm);
     bg.setBoxType(NSBoxType::Custom);
     bg.setTitlePosition(NSTitlePosition::NoTitle);
     bg.setCornerRadius(10.0);
     bg.setBorderWidth(1.0);
-    bg.setBorderColor(&NSColor::separatorColor());
+    bg.setBorderColor(&NSColor::separatorColor().colorWithAlphaComponent(0.5));
     // quaternarySystemFillColor 只在 macOS 14+ 有，旧系统退回到半透明的 quaternaryLabelColor
     let fill = if <NSColor as objc2::ClassType>::class().metaclass().responds_to(sel!(quaternarySystemFillColor)) {
         NSColor::quaternarySystemFillColor()
@@ -215,43 +237,53 @@ fn card(mtm: MainThreadMarker, rows: &[&NSView], separated: bool) -> Retained<NS
     c
 }
 
-/// 卡片上方的小标题
-fn section(mtm: MainThreadMarker, text: &str) -> Retained<NSTextField> {
-    let l = label(mtm, text, 12.0, true);
-    l.setFont(Some(&NSFont::boldSystemFontOfSize(12.0)));
+/// 大标题（区块名）
+fn heading(mtm: MainThreadMarker, text: &str) -> Retained<NSTextField> {
+    let l = NSTextField::labelWithString(&ns(text), mtm);
+    l.setFont(Some(&NSFont::systemFontOfSize_weight(20.0, unsafe { NSFontWeightBold })));
     l
 }
 
-/// 卡片里的一行：左侧标题（固定宽度），右侧控件依次排列
-fn form_row(mtm: MainThreadMarker, title: &str, views: &[&NSView]) -> Retained<NSStackView> {
-    let t = label(mtm, title, 13.0, false);
-    width(&t, 72.0);
-    let mut all: Vec<&NSView> = vec![&t];
-    all.extend_from_slice(views);
-    let r = stack(mtm, &all, false, 8.0);
-    r.heightAnchor().constraintGreaterThanOrEqualToConstant(24.0).setActive(true);
-    r
-}
-
-/// 卡片里的一行：左侧标题，右侧内容靠右
-fn value_row(mtm: MainThreadMarker, title: &str, views: &[&NSView]) -> Retained<NSStackView> {
-    let t = label(mtm, title, 13.0, false);
+/// 分组里的一行：左侧标题，右侧内容靠右
+fn row(mtm: MainThreadMarker, title: &NSView, views: &[&NSView]) -> Retained<NSStackView> {
     let sp = spacer(mtm);
-    let mut all: Vec<&NSView> = vec![&t, &sp];
+    let mut all: Vec<&NSView> = vec![title, &sp];
     all.extend_from_slice(views);
     let r = stack(mtm, &all, false, 8.0);
-    r.heightAnchor().constraintGreaterThanOrEqualToConstant(24.0).setActive(true);
+    r.heightAnchor().constraintGreaterThanOrEqualToConstant(26.0).setActive(true);
     r
 }
 
-fn page(mtm: MainThreadMarker, views: &[&NSView]) -> Retained<NSStackView> {
-    let p = stack(mtm, views, true, 8.0);
-    p.setEdgeInsets(NSEdgeInsets { top: PAGE_PAD, left: PAGE_PAD, bottom: PAGE_PAD, right: PAGE_PAD });
-    width(&p, PAGE_W);
-    for v in views {
-        fill(&p, v, 2.0 * PAGE_PAD);
+fn titled(mtm: MainThreadMarker, title: &str, views: &[&NSView]) -> Retained<NSStackView> {
+    row(mtm, &label(mtm, title, 13.0, false), views)
+}
+
+/// 分组行里右对齐、无边框的输入框；离开输入框或回车即触发保存
+fn row_field(f: &NSTextField, w: f64, target: &Target) {
+    f.setBordered(false);
+    f.setBezeled(false);
+    f.setDrawsBackground(false);
+    f.setAlignment(NSTextAlignment::Right);
+    f.setPlaceholderString(Some(&ns("必填")));
+    width(f, w);
+    unsafe {
+        f.setTarget(Some(target));
+        f.setAction(Some(sel!(saveAccount:)));
     }
-    p
+    if let Some(c) = f.cell() {
+        c.setSendsActionOnEndEditing(true);
+    }
+}
+
+/// 分组下方的说明文字
+fn note(mtm: MainThreadMarker, text: &str) -> Retained<NSTextField> {
+    wrap(mtm, text, 11.5, PAGE_W - 2.0 * PAGE_PAD - 16.0)
+}
+
+fn note_box(mtm: MainThreadMarker, views: &[&NSView]) -> Retained<NSStackView> {
+    let s = stack(mtm, views, true, 4.0);
+    s.setEdgeInsets(NSEdgeInsets { top: 0.0, left: 8.0, bottom: 0.0, right: 8.0 });
+    s
 }
 
 // ---------- 构建 ----------
@@ -266,213 +298,184 @@ pub fn setup(mtm: MainThreadMarker, target: Retained<Target>) {
     }
     let (popover, pop) = build_popover(mtm, &target);
     UI.with(|u| {
-        *u.borrow_mut() = Some(Ui { mtm, target, item, popover, pop, settings: None });
+        *u.borrow_mut() =
+            Some(Ui { mtm, target, item, popover, pop, settings: None, ticker: RefCell::new(None) });
     });
     refresh();
 }
 
 fn build_popover(mtm: MainThreadMarker, t: &Target) -> (Retained<NSPopover>, Pop) {
+    // 状态图标：带一圈同色的淡光晕
     let icon = NSImageView::new(mtm);
     icon.setSymbolConfiguration(Some(&NSImageSymbolConfiguration::configurationWithPointSize_weight(
-        22.0,
+        40.0,
         unsafe { NSFontWeightRegular },
     )));
-    width(&icon, 30.0);
-    let title = bold(mtm, "1036VPN", 13.0);
-    let subtitle = label(mtm, "", 11.0, true);
-    let toggle = NSSwitch::new(mtm);
-    unsafe {
-        toggle.setTarget(Some(t));
-        toggle.setAction(Some(sel!(toggleConnect:)));
-    }
-    let text = stack(mtm, &[&title, &subtitle], true, 1.0);
-    let header = stack(mtm, &[&icon, &text, &spacer(mtm), &toggle], false, 10.0);
+    let halo = NSBox::new(mtm);
+    halo.setBoxType(NSBoxType::Custom);
+    halo.setTitlePosition(NSTitlePosition::NoTitle);
+    halo.setBorderWidth(0.0);
+    halo.setCornerRadius(38.0);
+    let badge = NSView::new(mtm);
+    width(&badge, 76.0);
+    badge.heightAnchor().constraintEqualToConstant(76.0).setActive(true);
+    pin(&badge, &halo);
+    icon.setTranslatesAutoresizingMaskIntoConstraints(false);
+    badge.addSubview(&icon);
+    icon.centerXAnchor().constraintEqualToAnchor(&badge.centerXAnchor()).setActive(true);
+    icon.centerYAnchor().constraintEqualToAnchor(&badge.centerYAnchor()).setActive(true);
 
-    let message = wrap(mtm, "", 11.5, 276.0);
+    let state = NSTextField::labelWithString(&ns(""), mtm);
+    state.setFont(Some(&weight_font(22.0, true)));
+    let timer = label(mtm, "", 13.0, true);
+    timer.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(13.0, unsafe { NSFontWeightMedium })));
+    let meta = label(mtm, "", 12.0, true);
+    meta.setLineBreakMode(NSLineBreakMode::ByTruncatingMiddle);
+    let message = wrap(mtm, "", 11.5, 248.0);
+    message.setAlignment(NSTextAlignment::Center);
+    message.setTextColor(Some(&NSColor::systemRedColor()));
 
-    let row = |k: &str, v: &Retained<NSTextField>| {
-        let key = label(mtm, k, 11.5, true);
-        width(&key, 56.0);
-        v.setSelectable(true);
-        stack(mtm, &[&key, &**v], false, 6.0)
+    let action = button(mtm, "连接", t, sel!(toggleConnect:));
+    action.setControlSize(NSControlSize::Large);
+    action.setFont(Some(&weight_font(14.0, true)));
+
+    let chip = |title: &str, sel: Sel| {
+        let b = button(mtm, title, t, sel);
+        b.setBezelStyle(NSBezelStyle::Badge);
+        b.setControlSize(NSControlSize::Small);
+        b.setFont(Some(&NSFont::monospacedSystemFontOfSize_weight(11.0, unsafe { NSFontWeightRegular })));
+        b.setToolTip(Some(&ns("点击复制")));
+        b
     };
-    let server = label(mtm, "", 11.5, false);
-    let socks = label(mtm, kernel::SOCKS, 11.5, false);
-    let http = label(mtm, kernel::HTTP, 11.5, false);
-    for l in [&server, &socks, &http] {
-        l.setFont(NSFont::userFixedPitchFontOfSize(11.0).as_deref());
-    }
-    let info = stack(mtm, &[&row("服务器", &server), &row("SOCKS5", &socks), &row("HTTP", &http)], true, 3.0);
+    let socks = chip("", sel!(copySocks:));
+    let http = chip("", sel!(copyHttp:));
+    let chips = stack(mtm, &[&socks, &http], true, 6.0);
+    chips.setAlignment(NSLayoutAttribute::CenterX);
 
-    let logs = menu_button(mtm, "查看日志", t, sel!(openLogs:));
-    let settings = menu_button(mtm, "设置…", t, sel!(openSettings:));
-    let update_btn = menu_button(mtm, "检查内核更新", t, sel!(openKernel:));
-    let quit = menu_button(mtm, "退出（断开 VPN）", t, sel!(quit:));
-    let sep1 = separator(mtm);
-    let sep2 = separator(mtm);
+    let logs = icon_button(mtm, "doc.text", "查看日志", t, sel!(openLogs:));
+    let settings = icon_button(mtm, "gearshape", "设置", t, sel!(openSettings:));
+    let update_btn = icon_button(mtm, "arrow.down.circle", "检查更新", t, sel!(openKernel:));
+    let quit = icon_button(mtm, "power", "退出（断开 VPN）", t, sel!(quit:));
+    let footer = stack(mtm, &[&logs, &settings, &update_btn, &quit], false, 0.0);
+    footer.setDistribution(NSStackViewDistribution::EqualSpacing);
+    let sep = separator(mtm);
 
-    let root = stack(
-        mtm,
-        &[&header, &message, &info, &sep1, &logs, &settings, &update_btn, &sep2, &quit],
-        true,
-        8.0,
-    );
-    root.setEdgeInsets(NSEdgeInsets { top: 12.0, left: 12.0, bottom: 10.0, right: 12.0 });
-    width(&root, 300.0);
-    for v in [&*header as &NSView, &sep1, &sep2, &logs, &settings, &update_btn, &quit] {
-        fill(&root, v, 24.0);
+    let root = stack(mtm, &[&badge, &state, &timer, &meta, &message, &action, &chips, &sep, &footer], true, 4.0);
+    root.setAlignment(NSLayoutAttribute::CenterX);
+    root.setEdgeInsets(NSEdgeInsets { top: 20.0, left: 16.0, bottom: 8.0, right: 16.0 });
+    root.setCustomSpacing_afterView(10.0, &badge);
+    root.setCustomSpacing_afterView(2.0, &state);
+    root.setCustomSpacing_afterView(14.0, &meta);
+    root.setCustomSpacing_afterView(14.0, &message);
+    root.setCustomSpacing_afterView(14.0, &action);
+    root.setCustomSpacing_afterView(12.0, &chips);
+    root.setCustomSpacing_afterView(6.0, &sep);
+    width(&root, 280.0);
+    for v in [&*action as &NSView, &sep, &footer] {
+        fill(&root, v, 32.0);
     }
 
     let vc = NSViewController::new(mtm);
     vc.setView(&root);
     let popover = NSPopover::new(mtm);
     popover.setBehavior(NSPopoverBehavior::Transient);
+    popover.setAnimates(true);
     popover.setContentViewController(Some(&vc));
 
-    (popover, Pop { icon, title, subtitle, toggle, message, info, server, update_btn })
-}
-
-fn stretch(v: &NSView) {
-    v.setContentHuggingPriority_forOrientation(1.0, NSLayoutConstraintOrientation::Horizontal);
-    v.setContentCompressionResistancePriority_forOrientation(250.0, NSLayoutConstraintOrientation::Horizontal);
+    (popover, Pop { halo, icon, state, timer, meta, message, action, chips, socks, http, update_btn })
 }
 
 fn build_settings(mtm: MainThreadMarker, t: &Target) -> Settings {
     // ---- 账户 ----
     let server = NSTextField::textFieldWithString(&ns(""), mtm);
+    row_field(&server, 260.0, t);
     server.setPlaceholderString(Some(&ns("vpn.example.com")));
-    let port = input(mtm, 64.0);
+    let port = NSTextField::textFieldWithString(&ns(""), mtm);
+    row_field(&port, 80.0, t);
+    port.setPlaceholderString(Some(&ns("443")));
     let username = NSTextField::textFieldWithString(&ns(""), mtm);
+    row_field(&username, 260.0, t);
     let password = NSSecureTextField::new(mtm);
+    row_field(&password, 260.0, t);
     let cert = label(mtm, "", 12.0, true);
-    cert.setPlaceholderString(Some(&ns("未选择（服务器要求证书时必填）")));
-    cert.setLineBreakMode(NSLineBreakMode::ByTruncatingMiddle);
+    cert.setPlaceholderString(Some(&ns("未选择（服务器要求时必填）")));
+    cert.setLineBreakMode(NSLineBreakMode::ByTruncatingHead);
+    cert.setAlignment(NSTextAlignment::Right);
+    cert.setContentCompressionResistancePriority_forOrientation(250.0, NSLayoutConstraintOrientation::Horizontal);
+    cert.widthAnchor().constraintLessThanOrEqualToConstant(240.0).setActive(true);
     let cert_pwd = NSSecureTextField::new(mtm);
-    for v in [&*server as &NSView, &username, &password, &cert, &cert_pwd] {
-        stretch(v);
-    }
+    row_field(&cert_pwd, 260.0, t);
+    cert_pwd.setPlaceholderString(Some(&ns("没有可不填")));
     let account_card = card(
         mtm,
         &[
-            &form_row(mtm, "服务器", &[&server, &label(mtm, "端口", 13.0, false), &port]),
-            &form_row(mtm, "用户名", &[&username]),
-            &form_row(mtm, "密码", &[&password]),
+            &titled(mtm, "服务器", &[&server]),
+            &titled(mtm, "端口", &[&port]),
+            &titled(mtm, "用户名", &[&username]),
+            &titled(mtm, "密码", &[&password]),
+            &titled(mtm, "客户端证书", &[&cert, &link(mtm, "选择…", t, sel!(chooseCert:))]),
+            &titled(mtm, "证书密码", &[&cert_pwd]),
         ],
         true,
     );
-    let cert_card = card(
-        mtm,
-        &[
-            &form_row(mtm, "证书文件", &[&cert, &button(mtm, "选择…", t, sel!(chooseCert:))]),
-            &form_row(mtm, "证书密码", &[&cert_pwd]),
-        ],
-        true,
-    );
-    let hint = wrap(
-        mtm,
-        "单位下发的 .p12 证书直接选即可，带 CA 链的会在保存时自动处理。账户和密码只保存在本机 \
-         ~/Library/Application Support/1036VPN/config.toml（权限 600）。",
-        11.0,
-        PAGE_W - 2.0 * PAGE_PAD,
-    );
-    let account_status = label(mtm, "", 11.5, true);
-    account_status.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-    account_status.setContentCompressionResistancePriority_forOrientation(1.0, NSLayoutConstraintOrientation::Horizontal);
-    let save_btn = button(mtm, "保存", t, sel!(saveAccount:));
-    save_btn.setKeyEquivalent(&ns("\r"));
-    let account_bottom = stack(mtm, &[&spacer(mtm), &account_status, &save_btn], false, 8.0);
-    let account = page(
-        mtm,
-        &[&section(mtm, "VPN 账户"), &account_card, &section(mtm, "客户端证书"), &cert_card, &hint, &account_bottom],
-    );
-    account.setCustomSpacing_afterView(16.0, &account_card);
-    account.setCustomSpacing_afterView(4.0, &cert_card);
-    account.setCustomSpacing_afterView(14.0, &hint);
+    let account_note = note(mtm, "");
+    let account_notes = note_box(mtm, &[&account_note]);
 
-    // ---- 模式 ----
-    let radio = |title: &str, action: Sel| {
-        let r = unsafe { NSButton::radioButtonWithTitle_target_action(&ns(title), Some(t), Some(action), mtm) };
-        r.setFont(Some(&NSFont::boldSystemFontOfSize(13.0)));
-        r
+    // ---- 连接方式 ----
+    let labels = NSArray::from_retained_slice(&[ns("独立"), ns("分流")]);
+    let mode_seg = unsafe {
+        NSSegmentedControl::segmentedControlWithLabels_trackingMode_target_action(
+            &labels,
+            NSSegmentSwitchTracking::SelectOne,
+            Some(t),
+            Some(sel!(modeChanged:)),
+            mtm,
+        )
     };
-    let indent = |v: &NSView| {
-        let s = stack(mtm, &[v], true, 0.0);
-        s.setEdgeInsets(NSEdgeInsets { top: 0.0, left: 20.0, bottom: 0.0, right: 0.0 });
-        s
-    };
-    let desc_w = CARD_INNER - 20.0;
-    let standalone = radio("独立模式（推荐）", sel!(chooseStandalone:));
-    let standalone_card = card(
-        mtm,
-        &[
-            &standalone,
-            &indent(&wrap(
-                mtm,
-                "由本 app 以 TUN 方式接管公司网段和内网域名，不需要其他代理软件配合。首次连接会请求一次管理员授权。\
-                 与 SFM / Clash 等软件的 TUN 模式同时开启可能冲突。",
-                11.5,
-                desc_w,
-            )),
-        ],
-        false,
-    );
-    let split = radio("分流模式", sel!(chooseSplit:));
-    let rules_hint = wrap(mtm, "", 11.5, desc_w);
-    rules_hint.setTextColor(Some(&NSColor::labelColor()));
+    let mode_desc = wrap(mtm, "", 12.0, CARD_INNER);
+    let mode_card = card(mtm, &[&titled(mtm, "模式", &[&mode_seg]), &mode_desc], true);
+
+    let rules_sub = wrap(mtm, "", 11.5, 250.0);
+    let rules_title = stack(mtm, &[&label(mtm, "分流规则", 13.0, false), &rules_sub], true, 2.0);
+    let fetch_btn = button(mtm, "获取", t, sel!(fetchRules:));
+    let copy_btn = button(mtm, "复制提示词", t, sel!(copyPrompt:));
+    copy_btn.setBezelColor(Some(&NSColor::controlAccentColor()));
     let scroll = NSTextView::scrollableTextView(mtm);
     let prompt: Retained<NSTextView> = scroll.documentView().unwrap().downcast().unwrap();
     prompt.setEditable(false);
     prompt.setSelectable(true);
     prompt.setFont(NSFont::userFixedPitchFontOfSize(10.5).as_deref());
     prompt.setTextContainerInset(NSSize::new(4.0, 6.0));
-    scroll.setBorderType(NSBorderType::BezelBorder);
-    width(&scroll, desc_w);
-    scroll.heightAnchor().constraintEqualToConstant(170.0).setActive(true);
-    let fetch_btn = button(mtm, "获取分流规则", t, sel!(fetchRules:));
-    let copy_btn = button(mtm, "复制提示词", t, sel!(copyPrompt:));
-    copy_btn.setKeyEquivalent(&ns("\r"));
-    // 状态/报错单独一行、自动换行，不能把窗口撑宽
-    let rules_status = wrap(mtm, "", 11.5, desc_w);
-    let split_actions = stack(mtm, &[&copy_btn, &fetch_btn], false, 8.0);
-    let split_extra = stack(mtm, &[&rules_hint, &scroll, &split_actions, &rules_status], true, 8.0);
-    split_extra.setEdgeInsets(NSEdgeInsets { top: 4.0, left: 0.0, bottom: 0.0, right: 0.0 });
-    let split_card = card(
-        mtm,
-        &[
-            &split,
-            &indent(&wrap(
-                mtm,
-                &format!(
-                    "本机只提供 SOCKS5 {} / HTTP {}，由你的代理软件按规则分流。规则与独立模式相同，读取自 VPN 服务器。",
-                    kernel::SOCKS,
-                    kernel::HTTP
-                ),
-                11.5,
-                desc_w,
-            )),
-            &indent(&split_extra),
-        ],
-        false,
-    );
-    let mode_note = label(mtm, "切换模式后，下次连接时生效。", 11.0, true);
-    let mode_view = page(mtm, &[&section(mtm, "连接方式"), &standalone_card, &split_card, &mode_note]);
-    mode_view.setCustomSpacing_afterView(10.0, &standalone_card);
+    scroll.setBorderType(NSBorderType::LineBorder);
+    width(&scroll, CARD_INNER);
+    scroll.heightAnchor().constraintEqualToConstant(120.0).setActive(true);
+    let rules_card = card(mtm, &[&row(mtm, &rules_title, &[&fetch_btn, &copy_btn]), &scroll], false);
+    let rules_status = wrap(mtm, "", 11.5, PAGE_W - 2.0 * PAGE_PAD - 16.0);
+    let mode_notes = note_box(mtm, &[&rules_status, &label(mtm, "切换模式后，下次连接时生效。", 11.5, true)]);
 
-    // ---- 内核 + 本 app 的更新 ----
+    // ---- 内核与更新 ----
+    let app_version = label(mtm, "", 13.0, true);
+    let check_btn = button(mtm, "检查更新", t, sel!(checkUpdate:));
+    let install_btn = button(mtm, "更新", t, sel!(installUpdate:));
+    install_btn.setBezelColor(Some(&NSColor::controlAccentColor()));
+    let auto_check = NSSwitch::new(mtm);
+    auto_check.setControlSize(NSControlSize::Small);
+    unsafe {
+        auto_check.setTarget(Some(t));
+        auto_check.setAction(Some(sel!(prefChanged:)));
+    }
+    auto_check.setState(on_off(prefs::get_bool(prefs::AUTO_CHECK, true)));
     let k_version = label(mtm, "", 13.0, true);
     let k_status = label(mtm, "", 13.0, true);
-    let kernel_card = card(
+    let main_card = card(
         mtm,
         &[
-            &value_row(mtm, "名称", &[&label(mtm, "zju-connect", 13.0, true)]),
-            &value_row(mtm, "版本", &[&k_version]),
-            &value_row(mtm, "状态", &[&k_status]),
+            &titled(mtm, "1036VPN", &[&app_version, &check_btn, &install_btn]),
+            &titled(mtm, "自动检查更新", &[&auto_check]),
+            &titled(mtm, "VPN 内核", &[&k_version, &k_status]),
         ],
         true,
     );
-
-    let app_version = label(mtm, "", 13.0, true);
-    let check_btn = button(mtm, "检查更新", t, sel!(checkUpdate:));
     let u_title = bold(mtm, "", 13.0);
     let u_notes = wrap(mtm, "", 11.5, CARD_INNER);
     let progress = NSProgressIndicator::new(mtm);
@@ -481,69 +484,80 @@ fn build_settings(mtm: MainThreadMarker, t: &Target) -> Settings {
     progress.setMinValue(0.0);
     progress.setMaxValue(1.0);
     width(&progress, CARD_INNER);
-    let install_btn = button(mtm, "下载并更新", t, sel!(installUpdate:));
-    install_btn.setKeyEquivalent(&ns("\r"));
-    let u_box = stack(mtm, &[&u_title, &u_notes, &progress, &install_btn], true, 6.0);
-    let auto_check = NSSwitch::new(mtm);
-    auto_check.setControlSize(NSControlSize::Small);
-    unsafe {
-        auto_check.setTarget(Some(t));
-        auto_check.setAction(Some(sel!(prefChanged:)));
-    }
-    auto_check.setState(on_off(prefs::get_bool(prefs::AUTO_CHECK, true)));
-    let last_check = label(mtm, "", 13.0, true);
-    let repo = label(mtm, updater::project_page().trim_start_matches("https://"), 12.0, true);
-    repo.setLineBreakMode(NSLineBreakMode::ByTruncatingMiddle);
-    let app_card = card(
-        mtm,
-        &[
-            &value_row(mtm, "当前版本", &[&app_version, &check_btn]),
-            &u_box,
-            &value_row(mtm, "自动检查更新", &[&auto_check]),
-            &value_row(mtm, "上次检查", &[&last_check]),
-            &value_row(mtm, "项目主页", &[&repo, &button(mtm, "查看项目", t, sel!(openProject:))]),
-        ],
-        true,
-    );
-    let kernel_view = page(
-        mtm,
-        &[&section(mtm, "VPN 内核"), &kernel_card, &section(mtm, "1036VPN"), &app_card],
-    );
-    kernel_view.setCustomSpacing_afterView(16.0, &kernel_card);
+    let u_card = card(mtm, &[&u_title, &u_notes, &progress], false);
+    let last_check = label(mtm, "", 11.5, true);
+    let repo = link(mtm, updater::project_page().trim_start_matches("https://"), t, sel!(openProject:));
+    repo.setFont(Some(&NSFont::systemFontOfSize(11.5)));
+    let kernel_notes = note_box(mtm, &[&stack(mtm, &[&last_check, &repo], false, 6.0)]);
 
-    // ---- 窗口：工具栏样式的标签页 ----
-    let tabs = NSTabViewController::new(mtm);
-    tabs.setTabStyle(NSTabViewControllerTabStyle::Toolbar);
-    for (title, sym, view) in [
-        ("账户", "person.crop.circle", &*account),
-        ("模式", "point.3.connected.trianglepath.dotted", &*mode_view),
-        ("内核", "cpu", &*kernel_view),
-    ] {
-        let vc = NSViewController::new(mtm);
-        vc.setView(view);
-        vc.setPreferredContentSize(view.fittingSize());
-        let item = NSTabViewItem::tabViewItemWithViewController(&vc);
-        item.setLabel(&ns(title));
-        item.setImage(symbol(sym).as_deref());
-        tabs.addTabViewItem(&item);
+    // ---- 整页 ----
+    let headings = vec![heading(mtm, "账户"), heading(mtm, "连接方式"), heading(mtm, "内核与更新")];
+    let views: [&NSView; 11] = [
+        &headings[0], &account_card, &account_notes,
+        &headings[1], &mode_card, &rules_card, &mode_notes,
+        &headings[2], &u_card, &main_card, &kernel_notes,
+    ];
+    let doc = stack(mtm, &views, true, 8.0);
+    doc.setEdgeInsets(NSEdgeInsets { top: 12.0, left: PAGE_PAD, bottom: 28.0, right: PAGE_PAD });
+    width(&doc, PAGE_W);
+    for v in views {
+        fill(&doc, v, 2.0 * PAGE_PAD);
     }
-    tabs.setCanPropagateSelectedChildViewControllerTitle(false);
-    let window = NSWindow::windowWithContentViewController(&tabs);
-    window.setTitle(&ns("1036VPN"));
+    doc.setCustomSpacing_afterView(26.0, &account_notes);
+    doc.setCustomSpacing_afterView(26.0, &mode_notes);
+    for h in &headings {
+        doc.setCustomSpacing_afterView(10.0, h);
+    }
+
+    let scroll_view = NSScrollView::new(mtm);
+    scroll_view.setHasVerticalScroller(true);
+    scroll_view.setAutohidesScrollers(true);
+    scroll_view.setDrawsBackground(false);
+    scroll_view.setDocumentView(Some(&doc));
+    doc.setTranslatesAutoresizingMaskIntoConstraints(false);
+    let clip = scroll_view.contentView();
+    doc.topAnchor().constraintEqualToAnchor(&clip.topAnchor()).setActive(true);
+    doc.leadingAnchor().constraintEqualToAnchor(&clip.leadingAnchor()).setActive(true);
+    scroll_view.setFrameSize(NSSize::new(PAGE_W, WIN_MAX_H));
+
+    let vc = NSViewController::new(mtm);
+    vc.setView(&scroll_view);
+    let window = NSWindow::windowWithContentViewController(&vc);
+    window.setTitle(&ns("1036VPN 设置"));
     window.setStyleMask(NSWindowStyleMask::Titled | NSWindowStyleMask::Closable);
     unsafe { window.setReleasedWhenClosed(false) };
+    // 关窗前结束编辑，让正在输入的内容也能自动保存
+    unsafe {
+        NSNotificationCenter::defaultCenter().addObserver_selector_name_object(
+            t,
+            sel!(settingsWillClose:),
+            Some(NSWindowWillCloseNotification),
+            Some(&window),
+        );
+    }
 
     Settings {
-        window, tabs, server, port, username, password, cert, cert_pwd, account_status,
-        k_version, k_status, app_version, u_box, u_title, u_notes, progress, check_btn, install_btn,
-        auto_check, last_check,
-        pages: vec![account.clone(), mode_view.clone(), kernel_view.clone()],
-        standalone, split, split_extra, rules_hint, prompt_scroll: scroll, prompt, rules_status,
-        fetch_btn, copy_btn,
+        window, doc, headings, server, port, username, password, cert, cert_pwd, account_note,
+        mode_seg, mode_desc, rules_card, rules_sub, prompt_scroll: scroll, prompt, rules_status,
+        fetch_btn, copy_btn, app_version, check_btn, install_btn, u_card, u_title, u_notes, progress,
+        auto_check, k_version, k_status, last_check,
     }
 }
 
 // ---------- 刷新 ----------
+
+fn elapsed(since: SystemTime) -> String {
+    let s = SystemTime::now().duration_since(since).map(|d| d.as_secs()).unwrap_or(0);
+    format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+}
+
+fn chip_titles(p: &Pop) {
+    let copied = COPIED.with(|c| c.get()).filter(|(t, _)| t.elapsed().as_millis() < 1200);
+    let socks = if matches!(copied, Some((_, true))) { "已复制".to_string() } else { format!("SOCKS5 {}", kernel::SOCKS) };
+    let http = if matches!(copied, Some((_, false))) { "已复制".to_string() } else { format!("HTTP {}", kernel::HTTP) };
+    p.socks.setTitle(&ns(&socks));
+    p.http.setTitle(&ns(&http));
+}
 
 pub fn refresh() {
     let (phase, kver, update, rules_status) =
@@ -553,127 +567,118 @@ pub fn refresh() {
         let Some(u) = u.as_ref() else { return };
         let p = &u.pop;
 
-        let (sym, title, sub, err) = match &phase {
-            Phase::Idle => ("shield.slash", "未连接", "打开开关连接公司 VPN".to_string(), None),
-            Phase::Connecting(step) => ("shield.lefthalf.filled", "连接中", step.clone(), None),
-            Phase::Connected(t) => ("checkmark.shield", "已连接", format!(
-                "{} · {} 连接",
-                if kernel::running_standalone() { "独立模式" } else { "分流模式" },
-                state::fmt_time(*t, false)
-            ), None),
-            Phase::Error(e) => ("exclamationmark.shield", "连接失败", "打开开关重试".to_string(), Some(e.clone())),
+        let (sym, title, tone) = match &phase {
+            Phase::Idle => ("shield.slash", "未连接", NSColor::secondaryLabelColor()),
+            Phase::Connecting(_) => ("shield.lefthalf.filled", "正在连接…", NSColor::systemOrangeColor()),
+            Phase::Connected(_) => ("checkmark.shield", "已连接", NSColor::systemGreenColor()),
+            Phase::Error(_) => ("exclamationmark.shield", "连接失败", NSColor::systemRedColor()),
         };
-        let red = err.is_some().then(NSColor::systemRedColor);
         if let Some(b) = u.item.button(u.mtm) {
             if let Some(img) = symbol(sym) {
                 img.setTemplate(true);
                 b.setImage(Some(&img));
             }
-            b.setContentTintColor(red.as_deref());
+            b.setContentTintColor(matches!(phase, Phase::Error(_)).then(NSColor::systemRedColor).as_deref());
         }
         p.icon.setImage(symbol(sym).as_deref());
-        p.icon.setContentTintColor(Some(&*match &phase {
-            Phase::Connected(_) => NSColor::systemGreenColor(),
-            Phase::Error(_) => NSColor::systemRedColor(),
-            Phase::Connecting(_) => NSColor::systemOrangeColor(),
-            Phase::Idle => NSColor::secondaryLabelColor(),
+        p.icon.setContentTintColor(Some(&tone));
+        p.halo.setFillColor(&tone.colorWithAlphaComponent(0.14));
+        p.state.setStringValue(&ns(title));
+
+        let timer = match &phase {
+            Phase::Connected(t) => Some(elapsed(*t)),
+            Phase::Connecting(step) => Some(step.clone()),
+            _ => None,
+        };
+        p.timer.setStringValue(&ns(timer.as_deref().unwrap_or("")));
+        p.timer.setHidden(timer.is_none());
+
+        let mode = if matches!(phase, Phase::Connected(_)) { kernel::running_standalone() } else { kernel::standalone() };
+        let server = Account::server();
+        p.meta.setStringValue(&ns(&if server.is_empty() {
+            "还没有填写账户，点下方齿轮去设置".to_string()
+        } else {
+            format!("{} · {server}", if mode { "独立模式" } else { "分流模式" })
         }));
-        p.title.setStringValue(&ns(&format!("1036VPN · {title}")));
-        p.subtitle.setStringValue(&ns(&sub));
-        p.toggle.setState(on_off(matches!(phase, Phase::Connecting(_) | Phase::Connected(_))));
-        p.message.setStringValue(&ns(err.as_deref().unwrap_or("")));
-        p.message.setTextColor(Some(&NSColor::systemRedColor()));
+
+        let err = match &phase {
+            Phase::Error(e) => Some(e.as_str()),
+            _ => None,
+        };
+        p.message.setStringValue(&ns(err.unwrap_or("")));
         p.message.setHidden(err.is_none());
-        p.info.setHidden(!matches!(phase, Phase::Connected(_)));
-        p.server.setStringValue(&ns(&Account::server()));
-        p.update_btn.setTitle(&ns(&match &update {
-            Update::Available(r) => format!("新版本 {} 可用", r.version),
-            Update::Working { .. } => "正在更新…".into(),
-            _ => "内核与更新…".into(),
-        }));
-        p.update_btn.setContentTintColor(
-            matches!(update, Update::Available(_)).then(NSColor::controlAccentColor).as_deref(),
-        );
+
+        let (act, primary) = match &phase {
+            Phase::Idle => ("连接", true),
+            Phase::Error(_) => ("重试", true),
+            Phase::Connecting(_) => ("取消", false),
+            Phase::Connected(_) => ("断开连接", false),
+        };
+        p.action.setTitle(&ns(act));
+        p.action.setKeyEquivalent(&ns(if primary { "\r" } else { "" }));
+
+        p.chips.setHidden(!matches!(phase, Phase::Connected(_)));
+        chip_titles(p);
+
+        let (usym, tip, tint) = match &update {
+            Update::Available(r) => ("arrow.down.circle.fill", format!("新版本 {} 可用", r.version), NSColor::controlAccentColor()),
+            Update::Working { .. } => ("arrow.down.circle.fill", "正在更新…".into(), NSColor::controlAccentColor()),
+            _ => ("arrow.down.circle", "内核与更新".into(), NSColor::secondaryLabelColor()),
+        };
+        p.update_btn.setImage(symbol(usym).as_deref());
+        p.update_btn.setToolTip(Some(&ns(&tip)));
+        p.update_btn.setContentTintColor(Some(&tint));
 
         if let Some(s) = &u.settings {
-            refresh_mode_tab(s, &rules_status);
-            refresh_kernel_tab(s, &kver, &update);
+            refresh_mode(s, &rules_status);
+            refresh_kernel(s, &kver, &update);
         }
     });
 }
 
-/// 页面放进标签视图后会被自动布局钉死成当前尺寸，fittingSize 不可靠；
-/// 这里按可见子视图逐个累加高度。
-fn page_size(st: &NSStackView) -> NSSize {
-    let insets = st.edgeInsets();
-    let views: Vec<_> = st.arrangedSubviews().iter().filter(|v| !v.isHidden()).collect();
-    let h: f64 = views.iter().map(|v| v.fittingSize().height).sum::<f64>()
-        + st.spacing() * (views.len().saturating_sub(1)) as f64
-        + insets.top
-        + insets.bottom;
-    NSSize::new(st.frame().size.width.max(520.0), h.ceil())
-}
-
-/// 更新所有标签页的首选尺寸（切换标签时用），并把窗口调到当前页大小、顶边不动。
-fn fit_window(s: &Settings) {
-    let mtm = MainThreadMarker::from(&*s.window);
-    let current = s.tabs.selectedTabViewItemIndex();
-    let mut size = None;
-    for (i, item) in s.tabs.tabViewItems().iter().enumerate() {
-        let fit = page_size(&s.pages[i]);
-        if let Some(vc) = item.viewController(mtm) {
-            vc.setPreferredContentSize(fit);
-        }
-        if i as isize == current {
-            size = Some(fit);
-        }
-    }
-    let Some(size) = size else { return };
-    let old = s.window.frame();
-    let mut new = s.window.frameRectForContentRect(NSRect::new(old.origin, size));
-    new.origin.y = old.origin.y + old.size.height - new.size.height;
-    s.window.setFrame_display(new, true);
-}
-
-fn refresh_mode_tab(s: &Settings, rules_status: &str) {
+fn refresh_mode(s: &Settings, rules_status: &str) {
     let standalone = kernel::standalone();
-    s.standalone.setState(on_off(standalone));
-    s.split.setState(on_off(!standalone));
-    s.split_extra.setHidden(standalone);
+    s.mode_seg.setSelectedSegment(if standalone { 0 } else { 1 });
+    s.mode_desc.setStringValue(&ns(&if standalone {
+        "由本 app 接管公司网段和内网域名，不需要其他代理软件。首次连接会请求一次管理员授权；\
+         与 SFM / Clash 等软件的 TUN 模式同时开启可能冲突。"
+            .to_string()
+    } else {
+        format!(
+            "本机只提供 SOCKS5 {} / HTTP {}，由你的代理软件按规则分流。把提示词发给 AI agent，让它改代理软件的配置。",
+            kernel::SOCKS,
+            kernel::HTTP
+        )
+    }));
+    s.rules_card.setHidden(standalone);
     let rules = crate::rules::load();
-    let fetching = crate::rules::is_fetching();
-    match &rules {
-        None => s.rules_hint.setStringValue(&ns(
-            "还没有分流规则。点「获取分流规则」会用你的账户登录一次（约 10 秒）读取；已连接时会短暂断开再自动重连。",
-        )),
-        Some((when, list)) => s.rules_hint.setStringValue(&ns(&format!(
-            "已获取 {} 条规则（{when}）。把下面的提示词发给你的 AI agent，让它修改代理软件的分流。",
-            list.len()
-        ))),
-    }
+    s.rules_sub.setStringValue(&ns(&match &rules {
+        None => "还没有规则。点「获取」用你的账户登录一次（约 10 秒）读取；已连接时会短暂断开再自动重连。".to_string(),
+        Some((when, list)) => format!("{} 条 · {when} 读取自 VPN 服务器", list.len()),
+    }));
     s.prompt_scroll.setHidden(rules.is_none());
     s.copy_btn.setHidden(rules.is_none());
-    s.fetch_btn.setTitle(&ns(if rules.is_some() { "重新获取" } else { "获取分流规则" }));
-    s.fetch_btn.setEnabled(!fetching);
+    s.fetch_btn.setTitle(&ns(if rules.is_some() { "重新获取" } else { "获取" }));
+    s.fetch_btn.setEnabled(!crate::rules::is_fetching());
     s.rules_status.setStringValue(&ns(rules_status));
-    s.rules_status.setHidden(rules_status.is_empty());
+    s.rules_status.setHidden(standalone || rules_status.is_empty());
     let text = agent_prompt().unwrap_or_default();
     if s.prompt.string().to_string() != text {
         s.prompt.setString(&ns(&text)); // 只在内容变化时设置，避免滚动位置被重置
     }
 }
 
-fn refresh_kernel_tab(s: &Settings, kver: &Option<String>, update: &Update) {
-    s.k_version.setStringValue(&ns(kver.as_deref().unwrap_or("未安装")));
+fn refresh_kernel(s: &Settings, kver: &Option<String>, update: &Update) {
+    s.k_version.setStringValue(&ns(&format!("zju-connect {}", kver.as_deref().unwrap_or("未安装"))));
     let running = kernel::is_running();
     s.k_status.setStringValue(&ns(if running { "● 运行中" } else { "未运行" }));
     s.k_status.setTextColor(Some(&*if running { NSColor::systemGreenColor() } else { NSColor::secondaryLabelColor() }));
 
     let v = format!("v{}", updater::VERSION);
-    let (version, title, notes, progress, can_install) = match update {
-        Update::Idle => (v, String::new(), String::new(), None, false),
-        Update::Checking => (format!("{v} · 正在检查…"), String::new(), String::new(), None, false),
-        Update::UpToDate => (format!("{v} · 已是最新"), String::new(), String::new(), None, false),
+    let (version, title, notes, progress) = match update {
+        Update::Idle => (v, String::new(), String::new(), None),
+        Update::Checking => (format!("{v} · 正在检查…"), String::new(), String::new(), None),
+        Update::UpToDate => (format!("{v} · 已是最新"), String::new(), String::new(), None),
         Update::Available(r) => {
             let body: Vec<&str> = r.notes.lines().filter(|l| !l.trim().is_empty()).take(6).collect();
             (
@@ -681,32 +686,52 @@ fn refresh_kernel_tab(s: &Settings, kver: &Option<String>, update: &Update) {
                 format!("发现新版本 {}", r.version),
                 format!("发布于 {} · {:.1} MB\n{}", r.published, r.size as f64 / 1e6, body.join("\n")),
                 None,
-                true,
             )
         }
         Update::Working { release, step, progress } => {
-            (v, format!("正在更新到 {}", release.version), step.clone(), Some(*progress), false)
+            (v, format!("正在更新到 {}", release.version), step.clone(), Some(*progress))
         }
-        Update::Failed(e) => (v, "检查/更新失败".into(), e.clone(), None, false),
+        Update::Failed(e) => (v, "检查/更新失败".into(), e.clone(), None),
     };
     let working = matches!(update, Update::Working { .. });
     s.app_version.setStringValue(&ns(&version));
-    s.u_box.setHidden(title.is_empty());
+    s.u_card.setHidden(title.is_empty());
     s.u_title.setStringValue(&ns(&title));
     s.u_notes.setStringValue(&ns(&notes));
     s.u_notes.setHidden(notes.is_empty());
     s.progress.setHidden(progress.is_none());
     s.progress.setDoubleValue(progress.unwrap_or(0.0));
-    s.install_btn.setHidden(!can_install);
+    if let Update::Available(r) = update {
+        s.install_btn.setTitle(&ns(&format!("更新到 {}", r.version)));
+    }
+    s.install_btn.setHidden(!matches!(update, Update::Available(_)));
+    s.check_btn.setHidden(matches!(update, Update::Available(_)));
     s.check_btn.setEnabled(!working && !matches!(update, Update::Checking));
     let last = prefs::get_i64(prefs::LAST_CHECK);
     s.last_check.setStringValue(&ns(&if last > 0 {
         let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(last as u64);
-        state::fmt_time(t, true)
+        format!("上次检查 {} ·", state::fmt_time(t, true))
     } else {
-        "尚未检查".into()
+        "尚未检查更新 ·".into()
     }));
-    fit_window(s);
+}
+
+/// 弹窗打开期间每秒调用：只更新连接时长和「已复制」提示
+pub fn tick() {
+    UI.with(|u| {
+        let u = u.borrow();
+        let Some(u) = u.as_ref() else { return };
+        if !u.popover.isShown() {
+            if let Some(t) = u.ticker.borrow_mut().take() {
+                t.invalidate();
+            }
+            return;
+        }
+        if let Phase::Connected(t) = state::read(|s| s.phase.clone()) {
+            u.pop.timer.setStringValue(&ns(&elapsed(t)));
+        }
+        chip_titles(&u.pop);
+    });
 }
 
 // ---------- 动作 ----------
@@ -725,8 +750,21 @@ pub fn toggle_popover() {
         } else if let Some(b) = u.item.button(u.mtm) {
             activate(u.mtm);
             u.popover.showRelativeToRect_ofView_preferredEdge(b.bounds(), &b, NSRectEdge::MinY);
+            let mut ticker = u.ticker.borrow_mut();
+            if ticker.is_none() {
+                *ticker = Some(unsafe {
+                    NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(
+                        1.0,
+                        &u.target,
+                        sel!(tick:),
+                        None,
+                        true,
+                    )
+                });
+            }
         }
     });
+    refresh();
 }
 
 pub fn toggle_connect() {
@@ -736,35 +774,71 @@ pub fn toggle_connect() {
     }
 }
 
-pub fn open_settings(tab: isize) {
+pub fn copy_proxy(socks: bool) {
+    let pb = NSPasteboard::generalPasteboard();
+    pb.clearContents();
+    let addr = if socks { kernel::SOCKS } else { kernel::HTTP };
+    unsafe { pb.setString_forType(&ns(addr), NSPasteboardTypeString) };
+    COPIED.with(|c| c.set(Some((Instant::now(), socks))));
+    UI.with(|u| {
+        if let Some(u) = u.borrow().as_ref() {
+            chip_titles(&u.pop);
+        }
+    });
+}
+
+/// 打开设置窗口并滚动到指定区块（0 账户 / 1 连接方式 / 2 内核与更新）
+pub fn open_settings(section: usize) {
     UI.with(|u| {
         let mut u = u.borrow_mut();
         let Some(u) = u.as_mut() else { return };
         u.popover.close();
-        if u.settings.is_none() {
+        let first = u.settings.is_none();
+        if first {
             u.settings = Some(build_settings(u.mtm, &u.target));
         }
         let s = u.settings.as_ref().unwrap();
-        let a = Account::load();
-        s.server.setStringValue(&ns(&a.server));
-        s.port.setStringValue(&ns(&a.port.to_string()));
-        s.username.setStringValue(&ns(&a.username));
-        s.password.setStringValue(&ns(&a.password));
-        s.cert.setStringValue(&ns(&a.cert_file));
-        s.cert_pwd.setStringValue(&ns(&a.cert_password));
-        s.account_status.setStringValue(&ns(""));
-        s.tabs.setSelectedTabViewItemIndex(tab);
-        fit_window(s);
         if !s.window.isVisible() {
+            let a = Account::load();
+            s.server.setStringValue(&ns(&a.server));
+            s.port.setStringValue(&ns(&a.port.to_string()));
+            s.username.setStringValue(&ns(&a.username));
+            s.password.setStringValue(&ns(&a.password));
+            s.cert.setStringValue(&ns(&a.cert_file));
+            s.cert_pwd.setStringValue(&ns(&a.cert_password));
+            set_account_note(s, "", false);
+        }
+        if first {
             s.window.center();
         }
         s.window.makeKeyAndOrderFront(None);
         activate(u.mtm);
     });
     refresh();
+    with_settings(|s, _| {
+        // 窗口高度跟内容走，最多 WIN_MAX_H，超出滚动
+        s.doc.layoutSubtreeIfNeeded();
+        let h = s.doc.fittingSize().height.min(WIN_MAX_H);
+        let old = s.window.frame();
+        let mut new = s.window.frameRectForContentRect(NSRect::new(old.origin, NSSize::new(PAGE_W, h)));
+        new.origin.y = old.origin.y + old.size.height - new.size.height;
+        s.window.setFrame_display(new, true);
+        s.doc.layoutSubtreeIfNeeded();
+        // 文档视图不是 flipped：y 从底部算起，把目标标题的上沿对齐到可视区顶部
+        let doc_h = s.doc.frame().size.height;
+        let top = if section == 0 {
+            doc_h
+        } else {
+            let f = s.headings[section.min(2)].frame();
+            f.origin.y + f.size.height + 12.0
+        };
+        let visible = s.doc.visibleRect().size.height;
+        s.doc.scrollPoint(NSPoint::new(0.0, (top - visible).clamp(0.0, (doc_h - visible).max(0.0))));
+        s.window.makeFirstResponder(None);
+    });
 }
 
-pub fn open_kernel_tab() {
+pub fn open_kernel_section() {
     open_settings(2);
     if matches!(state::read(|s| s.update.clone()), Update::Idle | Update::Failed(_)) {
         updater::check();
@@ -794,40 +868,62 @@ fn pick_file(mtm: MainThreadMarker, message: &str) -> Option<String> {
 }
 
 pub fn choose_cert() {
+    let mut picked = false;
     with_settings(|s, mtm| {
         if let Some(p) = pick_file(mtm, "选择客户端证书（.p12 / .pfx）") {
             s.cert.setStringValue(&ns(&p));
+            picked = true;
         }
     });
+    if picked {
+        save_account();
+    }
 }
 
+const ACCOUNT_HINT: &str = "修改后自动保存，只存在本机 ~/Library/Application Support/1036VPN/config.toml（权限 600）。\
+                            带 CA 链的 .p12 证书会自动处理。";
+
+fn set_account_note(s: &Settings, text: &str, error: bool) {
+    s.account_note.setStringValue(&ns(if text.is_empty() { ACCOUNT_HINT } else { text }));
+    s.account_note.setTextColor(Some(&*if error { NSColor::systemRedColor() } else { NSColor::secondaryLabelColor() }));
+}
+
+/// 输入框结束编辑、选完证书、关窗时调用；内容没变就什么也不做
 pub fn save_account() {
     with_settings(|s, _| {
         let mut a = Account {
-            server: s.server.stringValue().to_string(),
+            server: s.server.stringValue().to_string().trim().to_string(),
             port: s.port.stringValue().to_string().trim().parse().unwrap_or(443),
-            username: s.username.stringValue().to_string(),
+            username: s.username.stringValue().to_string().trim().to_string(),
             password: s.password.stringValue().to_string(),
             cert_file: s.cert.stringValue().to_string(),
             cert_password: s.cert_pwd.stringValue().to_string(),
         };
-        let cert_note = match a.strip_ca_chain() {
+        let (cert_note, cert_err) = match a.strip_ca_chain() {
             Ok(true) => {
                 s.cert.setStringValue(&ns(&a.cert_file));
-                "（已自动去掉证书里的 CA 链）"
+                ("（已自动去掉证书里的 CA 链）".to_string(), false)
             }
-            Ok(false) => "",
-            Err(e) => {
-                s.account_status.setStringValue(&ns(&e));
-                return;
-            }
+            Ok(false) => (String::new(), false),
+            // 证书暂时读不了（多半是证书密码还没填对）：其他内容照常保存
+            Err(e) => (format!("；{e}"), true),
         };
-        let note = match a.save() {
-            Err(e) => format!("保存失败：{e}"),
-            Ok(()) if kernel::is_running() => format!("已保存，重新连接后生效{cert_note}"),
-            Ok(()) => format!("已保存{cert_note}"),
+        if a == Account::load() && cert_note.is_empty() && !cert_err {
+            return;
+        }
+        let (text, error) = match a.save() {
+            Err(e) => (format!("保存失败：{e}"), true),
+            Ok(()) if kernel::is_running() => (format!("已保存，重新连接后生效{cert_note}"), cert_err),
+            Ok(()) => (format!("已保存{cert_note}"), cert_err),
         };
-        s.account_status.setStringValue(&ns(&note));
+        set_account_note(s, &text, error);
+    });
+    refresh();
+}
+
+pub fn settings_will_close() {
+    with_settings(|s, _| {
+        s.window.makeFirstResponder(None);
     });
 }
 
@@ -850,8 +946,12 @@ pub fn pref_changed() {
     refresh();
 }
 
-pub fn set_mode(standalone: bool) {
-    prefs::set_bool(prefs::STANDALONE, standalone);
+pub fn mode_changed() {
+    let mut standalone = None;
+    with_settings(|s, _| standalone = Some(s.mode_seg.selectedSegment() == 0));
+    if let Some(v) = standalone {
+        prefs::set_bool(prefs::STANDALONE, v);
+    }
     refresh();
 }
 
@@ -889,13 +989,12 @@ fn save_png(v: &NSView, path: &str) {
 
 #[cfg(debug_assertions)]
 pub fn snapshot(dir: &str) {
-    use std::time::SystemTime;
     let pop_view = || UI.with(|u| u.borrow().as_ref().unwrap().popover.contentViewController().unwrap().view());
     let samples = [
         ("idle", Phase::Idle),
         ("connecting", Phase::Connecting("正在登录…".into())),
-        ("connected", Phase::Connected(SystemTime::now())),
-        ("error", Phase::Error("证书无法解析：证书密码错误，或证书含 CA 链。到 设置 › 账户 点「保存」会自动处理 CA 链".into())),
+        ("connected", Phase::Connected(SystemTime::now() - std::time::Duration::from_secs(5025))),
+        ("error", Phase::Error("证书无法解析：证书密码错误，或证书含 CA 链。到 设置 › 账户 重新选择一次证书即可自动处理".into())),
     ];
     for (name, phase) in samples {
         state::with(|s| s.phase = phase);
@@ -903,34 +1002,27 @@ pub fn snapshot(dir: &str) {
         save_png(&pop_view(), &format!("{dir}/popover-{name}.png"));
     }
     state::with(|s| s.phase = Phase::Idle);
-    open_settings(0);
-    UI.with(|u| {
-        let u = u.borrow();
-        let s = u.as_ref().unwrap().settings.as_ref().unwrap();
-        save_png(&s.window.contentView().unwrap(), &format!("{dir}/settings-account.png"));
-        s.tabs.setSelectedTabViewItemIndex(1);
-    });
     let was = kernel::standalone();
-    // 很长的报错也不能把窗口撑宽
-    state::with(|s| s.rules_status = format!("读取失败：{}", kernel::friendly("2026/12/20 15:00:50 Decode certificate file error: pkcs12: expected exactly two safe bags in the PFX PDU")));
     for (name, standalone) in [("standalone", true), ("split", false)] {
         prefs::set_bool(prefs::STANDALONE, standalone);
-        refresh();
-        with_settings(|s, _| save_png(&s.window.contentView().unwrap(), &format!("{dir}/settings-mode-{name}.png")));
+        open_settings(0);
+        with_settings(|s, _| {
+            save_png(&s.doc, &format!("{dir}/settings-{name}.png"));
+            save_png(&s.window.contentView().unwrap(), &format!("{dir}/window-{name}.png"));
+        });
     }
     prefs::set_bool(prefs::STANDALONE, was);
-    with_settings(|s, _| s.tabs.setSelectedTabViewItemIndex(2));
     state::with(|s| {
         s.update = Update::Available(state::Release {
-            version: "v0.2.0".into(),
-            size: 5_400_000,
-            published: "2026-12-10".into(),
-            notes: "- 内核升级到 zju-connect v1.3.2\n- 断线自动重连".into(),
+            version: "v0.3.0".into(),
+            size: 6_600_000,
+            published: "2026-12-20".into(),
+            notes: "- Apple 风格的新界面\n- 设置改完自动保存".into(),
             ..Default::default()
         })
     });
-    refresh();
-    with_settings(|s, _| save_png(&s.window.contentView().unwrap(), &format!("{dir}/settings-kernel.png")));
+    open_settings(2);
+    with_settings(|s, _| save_png(&s.window.contentView().unwrap(), &format!("{dir}/window-kernel.png")));
 }
 
 // ---------- 分流模式：发给 agent 的提示词 ----------

@@ -33,7 +33,7 @@ pub fn set_i64(key: &str, value: i64) {
     defaults().setInteger_forKey(value as isize, &NSString::from_str(key));
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub struct Account {
     pub server: String,
     pub port: u16,
