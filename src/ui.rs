@@ -1,11 +1,12 @@
-//! AppKit 界面：菜单栏图标 + 状态优先的弹窗 + 单页滚动的设置窗口（改完自动保存）。
+//! 界面进程（`--ui`）：状态优先的弹窗 + 单页滚动的设置窗口（改完自动保存）。
+//! 由常驻进程按需启动，状态从 stdin 收，操作从 stdout 发回；弹窗和设置窗口都关掉后退出。
 
-use crate::prefs::{self, Account};
+use crate::prefs::Account;
 use crate::state::{self, Phase, Update};
-use crate::{kernel, updater, Target};
+use crate::{ipc, kernel, updater, Target};
 use objc2::rc::Retained;
 use objc2::runtime::Sel;
-use objc2::{sel, MainThreadMarker};
+use objc2::{sel, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::*;
 use objc2_foundation::*;
 use std::cell::{Cell, RefCell};
@@ -61,10 +62,13 @@ struct Settings {
 struct Ui {
     mtm: MainThreadMarker,
     target: Retained<Target>,
-    item: Retained<NSStatusItem>,
     popover: Retained<NSPopover>,
     pop: Pop,
     settings: Option<Settings>,
+    /// 盖在菜单栏图标上的透明小窗口：图标在常驻进程里，弹窗靠它对齐
+    anchor: RefCell<Option<Retained<NSWindow>>>,
+    /// 弹窗上次关闭的时间：点图标关弹窗时它会先自己关掉，紧跟着的「开/关」消息不应再打开它
+    closed_at: Cell<Option<Instant>>,
     /// 弹窗打开时每秒刷新连接时长；弹窗关闭后自行停掉
     ticker: RefCell<Option<Retained<NSTimer>>>,
 }
@@ -73,6 +77,8 @@ thread_local! {
     static UI: RefCell<Option<Ui>> = const { RefCell::new(None) };
     /// 最近一次「复制代理地址」的时间，用来短暂显示「已复制」
     static COPIED: Cell<Option<(Instant, bool)>> = const { Cell::new(None) };
+    /// 由常驻进程启动（而不是调试截图）：界面全关掉后退出进程
+    static HELPER: Cell<bool> = const { Cell::new(false) };
 }
 
 // ---------- 小工具 ----------
@@ -289,19 +295,114 @@ fn note_box(mtm: MainThreadMarker, views: &[&NSView]) -> Retained<NSStackView> {
 // ---------- 构建 ----------
 
 pub fn setup(mtm: MainThreadMarker, target: Retained<Target>) {
-    let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
-    if let Some(b) = item.button(mtm) {
-        unsafe {
-            b.setTarget(Some(&target));
-            b.setAction(Some(sel!(togglePopover:)));
-        }
-    }
     let (popover, pop) = build_popover(mtm, &target);
+    unsafe {
+        NSNotificationCenter::defaultCenter().addObserver_selector_name_object(
+            &target,
+            sel!(popoverClosed:),
+            Some(NSPopoverDidCloseNotification),
+            Some(&popover),
+        );
+    }
     UI.with(|u| {
-        *u.borrow_mut() =
-            Some(Ui { mtm, target, item, popover, pop, settings: None, ticker: RefCell::new(None) });
+        *u.borrow_mut() = Some(Ui {
+            mtm,
+            target,
+            popover,
+            pop,
+            settings: None,
+            anchor: RefCell::new(None),
+            closed_at: Cell::new(None),
+            ticker: RefCell::new(None),
+        });
     });
-    refresh();
+    state::set_refresh(refresh);
+}
+
+/// 作为界面进程运行：读常驻进程发来的消息，直到界面全部关掉
+pub fn run_helper(mtm: MainThreadMarker, target: Retained<Target>) {
+    HELPER.with(|h| h.set(true));
+    setup(mtm, target);
+    std::thread::spawn(|| {
+        use std::io::BufRead;
+        for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+            dispatch2::DispatchQueue::main().exec_async(move || on_message(&line));
+        }
+        std::process::exit(0); // 常驻进程退出了
+    });
+}
+
+fn on_message(line: &str) {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { return };
+    match v["t"].as_str() {
+        Some("state") => ipc::apply(&v),
+        Some("mem") => {
+            state::set_mem(v["app"].as_u64(), v["kernel"].as_u64());
+            UI.with(|u| {
+                if let Some(u) = u.borrow().as_ref() {
+                    set_timer_line(&u.pop, &state::read(|s| s.phase.clone()));
+                }
+            });
+        }
+        Some("popover") => {
+            let n = |i: usize| v["anchor"][i].as_f64().unwrap_or(0.0);
+            toggle_popover(NSRect::new(NSPoint::new(n(0), n(1)), NSSize::new(n(2), n(3))));
+        }
+        Some("settings") => open_settings(v["section"].as_u64().unwrap_or(0) as usize),
+        Some("close") => std::process::exit(0),
+        // 调试：代替鼠标点「连接」按钮 / 打印界面进程里的状态副本
+        #[cfg(debug_assertions)]
+        Some("debug") => match v["do"].as_str() {
+            Some("connect") => toggle_connect(),
+            _ => state::read(|s| {
+                let phase = match &s.phase {
+                    Phase::Idle => "Idle".to_string(),
+                    Phase::Connecting(m) => format!("Connecting: {m}"),
+                    Phase::Connected(_) => "Connected".to_string(),
+                    Phase::Error(e) => format!("Error: {e}"),
+                };
+                eprintln!("UI-PROCESS sees phase [{phase}] mem_app {:?} kernel_version {:?}", s.ext.mem_app, s.kernel_version);
+            }),
+        },
+        _ => {}
+    }
+}
+
+/// 给常驻进程发一个动作
+fn send(action: &str) {
+    if HELPER.with(|h| h.get()) {
+        use std::io::Write;
+        // 常驻进程已退出时写会失败：忽略，随后 stdin 读到 EOF 就退出
+        let mut out = std::io::stdout().lock();
+        let _ = writeln!(out, "{action}").and_then(|_| out.flush());
+    }
+}
+
+/// 弹窗和设置窗口都不在了就退出，把界面占的内存全部还给系统
+fn exit_if_idle() {
+    if !HELPER.with(|h| h.get()) {
+        return;
+    }
+    let busy = UI.with(|u| {
+        let u = u.borrow();
+        let Some(u) = u.as_ref() else { return false };
+        u.popover.isShown() || u.settings.as_ref().is_some_and(|s| s.window.isVisible())
+    });
+    if !busy {
+        std::process::exit(0);
+    }
+}
+
+pub fn popover_closed() {
+    UI.with(|u| {
+        if let Some(u) = u.borrow().as_ref() {
+            u.closed_at.set(Some(Instant::now()));
+            if let Some(w) = u.anchor.borrow_mut().take() {
+                w.orderOut(None);
+            }
+        }
+    });
+    dispatch2::DispatchQueue::main().exec_async(exit_if_idle);
 }
 
 fn build_popover(mtm: MainThreadMarker, t: &Target) -> (Retained<NSPopover>, Pop) {
@@ -464,7 +565,6 @@ fn build_settings(mtm: MainThreadMarker, t: &Target) -> Settings {
         auto_check.setTarget(Some(t));
         auto_check.setAction(Some(sel!(prefChanged:)));
     }
-    auto_check.setState(on_off(prefs::get_bool(prefs::AUTO_CHECK, true)));
     let k_version = label(mtm, "", 13.0, true);
     let k_status = label(mtm, "", 13.0, true);
     let main_card = card(
@@ -551,6 +651,43 @@ fn elapsed(since: SystemTime) -> String {
     format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
 }
 
+fn mb(bytes: u64) -> String {
+    format!("{:.1} MB", bytes as f64 / 1_048_576.0)
+}
+
+/// 状态标题下面那一行：已连接为「时长 · 内存合计」，连接中为进度，其余为 app 自己的内存；
+/// 悬停显示内存明细（独立模式下内核是 root 进程，读不到，只算 app）
+fn set_timer_line(p: &Pop, phase: &Phase) {
+    let (app, kernel_mem) = state::read(|s| (s.ext.mem_app, s.ext.mem_kernel));
+    let connected = matches!(phase, Phase::Connected(_));
+    let kernel_mem = kernel_mem.filter(|_| connected);
+    let total = app.map(|a| a + kernel_mem.unwrap_or(0));
+    let tip = app.map(|a| {
+        let mut t = format!("内存：1036VPN {}", mb(a));
+        match kernel_mem {
+            Some(k) => t += &format!(" · 内核 {}", mb(k)),
+            None if connected => t += "（独立模式下内核是 root 进程，读不到）",
+            None => {}
+        }
+        // 这个弹窗所在的界面进程只在界面开着时存在
+        if let Some(ui) = kernel::footprint(std::process::id() as i32) {
+            t += &format!("\n界面开着时另占 {}，关掉即释放", mb(ui));
+        }
+        t
+    });
+    let text = match phase {
+        Phase::Connected(t) => match total {
+            Some(m) => format!("{} · {}", elapsed(*t), mb(m)),
+            None => elapsed(*t),
+        },
+        Phase::Connecting(step) => step.clone(),
+        _ => total.map(mb).unwrap_or_default(),
+    };
+    p.timer.setStringValue(&ns(&text));
+    p.timer.setToolTip(tip.as_deref().map(ns).as_deref());
+    p.timer.setHidden(text.is_empty());
+}
+
 fn chip_titles(p: &Pop) {
     let copied = COPIED.with(|c| c.get()).filter(|(t, _)| t.elapsed().as_millis() < 1200);
     let socks = if matches!(copied, Some((_, true))) { "已复制".to_string() } else { format!("SOCKS5 {}", kernel::SOCKS) };
@@ -560,11 +697,23 @@ fn chip_titles(p: &Pop) {
 }
 
 pub fn refresh() {
-    let (phase, kver, update, rules_status) =
-        state::read(|s| (s.phase.clone(), s.kernel_version.clone(), s.update.clone(), s.rules_status.clone()));
     UI.with(|u| {
         let u = u.borrow();
         let Some(u) = u.as_ref() else { return };
+        fill_popover(u);
+        if let Some(s) = &u.settings {
+            let (kver, update, rules_status, ext) =
+                state::read(|s| (s.kernel_version.clone(), s.update.clone(), s.rules_status.clone(), s.ext.clone()));
+            refresh_mode(s, &rules_status, &ext);
+            refresh_kernel(s, &kver, &update, &ext);
+        }
+    });
+}
+
+/// 按当前状态填好弹窗内容，并把弹窗调到内容大小
+fn fill_popover(u: &Ui) {
+    let (phase, update, ext) = state::read(|s| (s.phase.clone(), s.update.clone(), s.ext.clone()));
+    {
         let p = &u.pop;
 
         let (sym, title, tone) = match &phase {
@@ -573,28 +722,15 @@ pub fn refresh() {
             Phase::Connected(_) => ("checkmark.shield", "已连接", NSColor::systemGreenColor()),
             Phase::Error(_) => ("exclamationmark.shield", "连接失败", NSColor::systemRedColor()),
         };
-        if let Some(b) = u.item.button(u.mtm) {
-            if let Some(img) = symbol(sym) {
-                img.setTemplate(true);
-                b.setImage(Some(&img));
-            }
-            b.setContentTintColor(matches!(phase, Phase::Error(_)).then(NSColor::systemRedColor).as_deref());
-        }
         p.icon.setImage(symbol(sym).as_deref());
         p.icon.setContentTintColor(Some(&tone));
         let glow = if matches!(phase, Phase::Idle) { 0.08 } else { 0.16 };
         p.halo.setFillColor(&tone.colorWithAlphaComponent(glow));
         p.state.setStringValue(&ns(title));
 
-        let timer = match &phase {
-            Phase::Connected(t) => Some(elapsed(*t)),
-            Phase::Connecting(step) => Some(step.clone()),
-            _ => None,
-        };
-        p.timer.setStringValue(&ns(timer.as_deref().unwrap_or("")));
-        p.timer.setHidden(timer.is_none());
+        set_timer_line(p, &phase);
 
-        let mode = if matches!(phase, Phase::Connected(_)) { kernel::running_standalone() } else { kernel::standalone() };
+        let mode = if matches!(phase, Phase::Connected(_)) { ext.running_standalone } else { ext.standalone };
         let server = Account::server();
         p.meta.setStringValue(&ns(&if server.is_empty() {
             "还没有填写账户，点下方齿轮去设置".to_string()
@@ -635,16 +771,11 @@ pub fn refresh() {
         p.update_btn.setImage(symbol(usym).as_deref());
         p.update_btn.setToolTip(Some(&ns(&tip)));
         p.update_btn.setContentTintColor(Some(&tint));
-
-        if let Some(s) = &u.settings {
-            refresh_mode(s, &rules_status);
-            refresh_kernel(s, &kver, &update);
-        }
-    });
+    }
 }
 
-fn refresh_mode(s: &Settings, rules_status: &str) {
-    let standalone = kernel::standalone();
+fn refresh_mode(s: &Settings, rules_status: &str, ext: &state::Ext) {
+    let standalone = ext.standalone;
     s.mode_seg.setSelectedSegment(if standalone { 0 } else { 1 });
     s.mode_desc.setStringValue(&ns(&if standalone {
         "由本 app 接管公司网段和内网域名，不需要其他代理软件。首次连接会请求一次管理员授权；\
@@ -666,7 +797,7 @@ fn refresh_mode(s: &Settings, rules_status: &str) {
     s.prompt_scroll.setHidden(rules.is_none());
     s.copy_btn.setHidden(rules.is_none());
     s.fetch_btn.setTitle(&ns(if rules.is_some() { "重新获取" } else { "获取" }));
-    s.fetch_btn.setEnabled(!crate::rules::is_fetching());
+    s.fetch_btn.setEnabled(!ext.fetching);
     s.rules_status.setStringValue(&ns(rules_status));
     s.rules_status.setHidden(standalone || rules_status.is_empty());
     let text = agent_prompt().unwrap_or_default();
@@ -675,9 +806,10 @@ fn refresh_mode(s: &Settings, rules_status: &str) {
     }
 }
 
-fn refresh_kernel(s: &Settings, kver: &Option<String>, update: &Update) {
+fn refresh_kernel(s: &Settings, kver: &Option<String>, update: &Update, ext: &state::Ext) {
+    s.auto_check.setState(on_off(ext.auto_check));
     s.k_version.setStringValue(&ns(&format!("zju-connect {}", kver.as_deref().unwrap_or("未安装"))));
-    let running = kernel::is_running();
+    let running = ext.running;
     s.k_status.setStringValue(&ns(if running { "● 运行中" } else { "未运行" }));
     s.k_status.setTextColor(Some(&*if running { NSColor::systemGreenColor() } else { NSColor::secondaryLabelColor() }));
 
@@ -714,7 +846,7 @@ fn refresh_kernel(s: &Settings, kver: &Option<String>, update: &Update) {
     s.install_btn.setHidden(!matches!(update, Update::Available(_)));
     s.check_btn.setHidden(matches!(update, Update::Available(_)));
     s.check_btn.setEnabled(!working && !matches!(update, Update::Checking));
-    let last = prefs::get_i64(prefs::LAST_CHECK);
+    let last = ext.last_check;
     s.last_check.setStringValue(&ns(&if last > 0 {
         let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(last as u64);
         format!("上次检查 {} ·", state::fmt_time(t, true))
@@ -734,11 +866,10 @@ pub fn tick() {
             }
             return;
         }
-        if let Phase::Connected(t) = state::read(|s| s.phase.clone()) {
-            u.pop.timer.setStringValue(&ns(&elapsed(t)));
-        }
+        set_timer_line(&u.pop, &state::read(|s| s.phase.clone()));
         chip_titles(&u.pop);
     });
+    send("mem"); // 让常驻进程发一次最新的内存数字
 }
 
 // ---------- 动作 ----------
@@ -748,37 +879,88 @@ fn activate(mtm: MainThreadMarker) {
     NSApplication::sharedApplication(mtm).activateIgnoringOtherApps(true);
 }
 
-pub fn toggle_popover() {
-    UI.with(|u| {
+/// 在菜单栏图标（屏幕坐标 anchor）下方开/关弹窗
+pub fn toggle_popover(anchor: NSRect) {
+    let shown = UI.with(|u| {
         let u = u.borrow();
-        let Some(u) = u.as_ref() else { return };
+        let Some(u) = u.as_ref() else { return false };
         if u.popover.isShown() {
             u.popover.close();
-        } else if let Some(b) = u.item.button(u.mtm) {
-            activate(u.mtm);
-            u.popover.showRelativeToRect_ofView_preferredEdge(b.bounds(), &b, NSRectEdge::MinY);
-            let mut ticker = u.ticker.borrow_mut();
-            if ticker.is_none() {
-                *ticker = Some(unsafe {
-                    NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(
-                        1.0,
-                        &u.target,
-                        sel!(tick:),
-                        None,
-                        true,
-                    )
-                });
-            }
+            return false;
         }
+        if u.closed_at.get().is_some_and(|t| t.elapsed().as_millis() < 250) {
+            return false;
+        }
+        let w = unsafe {
+            NSWindow::initWithContentRect_styleMask_backing_defer(
+                NSWindow::alloc(u.mtm),
+                anchor,
+                NSWindowStyleMask::Borderless,
+                NSBackingStoreType::Buffered,
+                false,
+            )
+        };
+        unsafe { w.setReleasedWhenClosed(false) };
+        w.setOpaque(false);
+        w.setBackgroundColor(Some(&NSColor::clearColor()));
+        w.setIgnoresMouseEvents(true);
+        w.setLevel(NSStatusWindowLevel);
+        // 全屏 app 和其他桌面空间里也要能弹出来
+        w.setCollectionBehavior(
+            NSWindowCollectionBehavior::CanJoinAllSpaces
+                | NSWindowCollectionBehavior::FullScreenAuxiliary
+                | NSWindowCollectionBehavior::Transient,
+        );
+        w.orderFrontRegardless();
+        let Some(view) = w.contentView() else { return false };
+        fill_popover(u); // 先填好内容再显示，弹窗一出来就是最终大小
+        activate(u.mtm);
+        u.popover.showRelativeToRect_ofView_preferredEdge(view.bounds(), &view, NSRectEdge::MinY);
+        *u.anchor.borrow_mut() = Some(w);
+        let mut ticker = u.ticker.borrow_mut();
+        if ticker.is_none() {
+            *ticker = Some(unsafe {
+                NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(
+                    1.0,
+                    &u.target,
+                    sel!(tick:),
+                    None,
+                    true,
+                )
+            });
+        }
+        true
     });
-    refresh();
+    if shown {
+        send("shown");
+        #[cfg(debug_assertions)]
+        dispatch2::DispatchQueue::main().exec_async(move || {
+            UI.with(|u| {
+                let u = u.borrow();
+                let u = u.as_ref().unwrap();
+                let w = u.popover.contentViewController().and_then(|vc| vc.view().window());
+                eprintln!(
+                    "GEOM anchor {:?} | popover window {:?} | key {:?} | app active {}",
+                    anchor,
+                    w.as_ref().map(|w| w.frame()),
+                    w.as_ref().map(|w| w.isKeyWindow()),
+                    NSApplication::sharedApplication(u.mtm).isActive()
+                );
+            })
+        });
+    }
 }
 
 pub fn toggle_connect() {
-    match state::read(|s| s.phase.clone()) {
-        Phase::Idle | Phase::Error(_) => kernel::connect(),
-        _ => kernel::disconnect(),
-    }
+    send("connect");
+}
+
+pub fn fetch_rules() {
+    send("fetch_rules");
+}
+
+pub fn check_update() {
+    send("check_update");
 }
 
 pub fn copy_proxy(socks: bool) {
@@ -848,7 +1030,7 @@ pub fn open_settings(section: usize) {
 pub fn open_kernel_section() {
     open_settings(2);
     if matches!(state::read(|s| s.update.clone()), Update::Idle | Update::Failed(_)) {
-        updater::check();
+        send("check_update");
     }
 }
 
@@ -918,9 +1100,10 @@ pub fn save_account() {
         if a == Account::load() && cert_note.is_empty() && !cert_err {
             return;
         }
+        let running = state::read(|s| s.ext.running);
         let (text, error) = match a.save() {
             Err(e) => (format!("保存失败：{e}"), true),
-            Ok(()) if kernel::is_running() => (format!("已保存，重新连接后生效{cert_note}"), cert_err),
+            Ok(()) if running => (format!("已保存，重新连接后生效{cert_note}"), cert_err),
             Ok(()) => (format!("已保存{cert_note}"), cert_err),
         };
         set_account_note(s, &text, error);
@@ -932,12 +1115,11 @@ pub fn settings_will_close() {
     with_settings(|s, _| {
         s.window.makeFirstResponder(None);
     });
+    dispatch2::DispatchQueue::main().exec_async(exit_if_idle);
 }
 
 pub fn install_update() {
-    if let Update::Available(r) = state::read(|s| s.update.clone()) {
-        updater::install(r);
-    }
+    send("install_update");
 }
 
 pub fn open_project() {
@@ -948,30 +1130,19 @@ pub fn open_project() {
 
 pub fn pref_changed() {
     with_settings(|s, _| {
-        prefs::set_bool(prefs::AUTO_CHECK, s.auto_check.state() == NSControlStateValueOn);
+        send(if s.auto_check.state() == NSControlStateValueOn { "auto_check 1" } else { "auto_check 0" });
     });
-    refresh();
 }
 
 pub fn mode_changed() {
-    let mut standalone = None;
-    with_settings(|s, _| standalone = Some(s.mode_seg.selectedSegment() == 0));
-    if let Some(v) = standalone {
-        prefs::set_bool(prefs::STANDALONE, v);
-    }
-    refresh();
+    with_settings(|s, _| send(if s.mode_seg.selectedSegment() == 0 { "mode 1" } else { "mode 0" }));
 }
 
 pub fn quit() {
-    kernel::stop_and_wait();
-    kernel::clear_logs();
-    terminate();
-}
-
-pub fn terminate() {
+    send("quit");
     UI.with(|u| {
         if let Some(u) = u.borrow().as_ref() {
-            NSApplication::sharedApplication(u.mtm).terminate(None);
+            u.popover.close();
         }
     });
 }
@@ -1003,22 +1174,25 @@ pub fn snapshot(dir: &str) {
         ("connected", Phase::Connected(SystemTime::now() - std::time::Duration::from_secs(5025))),
         ("error", Phase::Error("证书无法解析：证书密码错误，或证书含 CA 链。到 设置 › 账户 重新选择一次证书即可自动处理".into())),
     ];
+    // 示例内存数字取自实测：常驻进程约 11 MB，内核约 11 MB
+    state::with(|s| {
+        s.ext.mem_app = Some(11 * 1024 * 1024);
+        s.ext.mem_kernel = Some(11_744_051);
+    });
     for (name, phase) in samples {
         state::with(|s| s.phase = phase);
         refresh();
         save_png(&pop_view(), &format!("{dir}/popover-{name}.png"));
     }
     state::with(|s| s.phase = Phase::Idle);
-    let was = kernel::standalone();
     for (name, standalone) in [("standalone", true), ("split", false)] {
-        prefs::set_bool(prefs::STANDALONE, standalone);
+        state::with(|s| s.ext.standalone = standalone);
         open_settings(0);
         with_settings(|s, _| {
             save_png(&s.doc, &format!("{dir}/settings-{name}.png"));
             save_png(&s.window.contentView().unwrap(), &format!("{dir}/window-{name}.png"));
         });
     }
-    prefs::set_bool(prefs::STANDALONE, was);
     state::with(|s| {
         s.update = Update::Available(state::Release {
             version: "v0.3.0".into(),
@@ -1056,5 +1230,5 @@ pub fn copy_prompt() {
     let pb = NSPasteboard::generalPasteboard();
     pb.clearContents();
     unsafe { pb.setString_forType(&ns(&text), NSPasteboardTypeString) };
-    state::with(|s| s.rules_status = "已复制到剪贴板".into());
+    send("copied");
 }

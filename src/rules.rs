@@ -58,11 +58,12 @@ pub fn fetch() {
                 .map(|_| rules.len())
                 .map_err(|e| e.to_string())
         });
+        // 先清标志再报结果：界面收到结果时按钮就该恢复可点
+        FETCHING.store(false, Ordering::SeqCst);
         status(&match result {
             Ok(n) => format!("已读取 {n} 条规则"),
             Err(e) => format!("读取失败：{}", kernel::friendly(&e)),
         });
-        FETCHING.store(false, Ordering::SeqCst);
         if was_running {
             kernel::connect();
         }

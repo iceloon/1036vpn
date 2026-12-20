@@ -1,7 +1,9 @@
+mod ipc;
 mod kernel;
 mod prefs;
 mod rules;
 mod state;
+mod tray;
 mod ui;
 mod updater;
 
@@ -22,7 +24,7 @@ define_class!(
 
     impl Target {
         #[unsafe(method(togglePopover:))]
-        fn toggle_popover(&self, _s: Option<&AnyObject>) { ui::toggle_popover(); }
+        fn toggle_popover(&self, _s: Option<&AnyObject>) { tray::clicked(); }
         #[unsafe(method(toggleConnect:))]
         fn toggle_connect(&self, _s: Option<&AnyObject>) { ui::toggle_connect(); }
         #[unsafe(method(openSettings:))]
@@ -41,6 +43,8 @@ define_class!(
         fn copy_socks(&self, _s: Option<&AnyObject>) { ui::copy_proxy(true); }
         #[unsafe(method(copyHttp:))]
         fn copy_http(&self, _s: Option<&AnyObject>) { ui::copy_proxy(false); }
+        #[unsafe(method(popoverClosed:))]
+        fn popover_closed(&self, _s: Option<&AnyObject>) { ui::popover_closed(); }
         #[unsafe(method(tick:))]
         fn tick(&self, _s: Option<&AnyObject>) { ui::tick(); }
         #[unsafe(method(settingsWillClose:))]
@@ -48,13 +52,13 @@ define_class!(
         #[unsafe(method(saveAccount:))]
         fn save_account(&self, _s: Option<&AnyObject>) { ui::save_account(); }
         #[unsafe(method(checkUpdate:))]
-        fn check_update(&self, _s: Option<&AnyObject>) { updater::check(); }
+        fn check_update(&self, _s: Option<&AnyObject>) { ui::check_update(); }
         #[unsafe(method(installUpdate:))]
         fn install_update(&self, _s: Option<&AnyObject>) { ui::install_update(); }
         #[unsafe(method(openProject:))]
         fn open_project(&self, _s: Option<&AnyObject>) { ui::open_project(); }
         #[unsafe(method(fetchRules:))]
-        fn fetch_rules(&self, _s: Option<&AnyObject>) { rules::fetch(); }
+        fn fetch_rules(&self, _s: Option<&AnyObject>) { ui::fetch_rules(); }
         #[unsafe(method(copyPrompt:))]
         fn copy_prompt(&self, _s: Option<&AnyObject>) { ui::copy_prompt(); }
         #[unsafe(method(prefChanged:))]
@@ -96,32 +100,44 @@ fn main() {
     let mtm = MainThreadMarker::new().expect("must run on main thread");
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
-    install_edit_menu(&app, mtm);
+
+    // 界面进程：由常驻进程在点图标/开设置时启动，界面关掉就退出
+    if std::env::args().any(|a| a == "--ui") {
+        install_edit_menu(&app, mtm);
+        ui::run_helper(mtm, Target::new(mtm));
+        app.run();
+        return;
+    }
 
     #[cfg(debug_assertions)]
     if std::env::args().any(|a| a == "--fetch-rules") {
         rules::self_test();
         return;
     }
-    // 调试工具（--snapshot 等）不能清理「残留」内核：那可能是正在运行的正式 app 的连接
+    #[cfg(debug_assertions)]
+    if let Some(dir) = std::env::args().skip_while(|a| a != "--snapshot").nth(1) {
+        ui::setup(mtm, Target::new(mtm));
+        ui::snapshot(&dir);
+        return;
+    }
+    // 调试工具（--exercise 等）不能清理「残留」内核：那可能是正在运行的正式 app 的连接
     let debug_tool = std::env::args().any(|a| a.starts_with("--"));
     if !debug_tool {
         kernel::cleanup_stale();
     }
     kernel::ensure_installed();
-    ui::setup(mtm, Target::new(mtm));
+    tray::setup(mtm, Target::new(mtm));
     kernel::refresh_versions();
     updater::start_auto_check();
 
     #[cfg(debug_assertions)]
-    if let Some(dir) = std::env::args().skip_while(|a| a != "--snapshot").nth(1) {
-        ui::snapshot(&dir);
-        return;
-    }
-    #[cfg(debug_assertions)]
     if std::env::args().any(|a| a == "--test-reconnect") {
         kernel::self_test_reconnect();
         return;
+    }
+    #[cfg(debug_assertions)]
+    if std::env::args().any(|a| a == "--exercise") {
+        tray::debug::exercise();
     }
 
     app.run();

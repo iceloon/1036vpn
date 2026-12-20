@@ -246,7 +246,7 @@ fn relaunch(app: &Path) {
         .arg("sleep 1; /usr/bin/open -n \"$0\"")
         .arg(app)
         .spawn();
-    dispatch2::DispatchQueue::main().exec_async(crate::ui::terminate);
+    dispatch2::DispatchQueue::main().exec_async(crate::tray::terminate);
 }
 
 fn sha256_file(p: &Path) -> Result<String, String> {

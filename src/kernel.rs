@@ -102,6 +102,25 @@ pub fn cleanup_stale() {
     let _ = std::fs::remove_file(pid_file());
 }
 
+/// 进程的实际内存占用（phys_footprint，即「活动监视器」的「内存」列），读不到返回 None
+pub fn footprint(pid: i32) -> Option<u64> {
+    extern "C" {
+        fn proc_pid_rusage(pid: libc::c_int, flavor: libc::c_int, buffer: *mut libc::rusage_info_v2) -> libc::c_int;
+    }
+    let mut info: libc::rusage_info_v2 = unsafe { std::mem::zeroed() };
+    let r = unsafe { proc_pid_rusage(pid, libc::RUSAGE_INFO_V2, &mut info) };
+    (r == 0).then_some(info.ri_phys_footprint)
+}
+
+/// 内核的内存占用；独立模式下内核以 root 运行，普通权限读不到
+pub fn memory() -> Option<u64> {
+    let pid = PID.load(Ordering::SeqCst);
+    if pid == 0 || running_standalone() {
+        return None;
+    }
+    footprint(pid)
+}
+
 pub fn is_running() -> bool {
     PID.load(Ordering::SeqCst) != 0
 }
@@ -195,7 +214,7 @@ fn ensure_root_kernel() -> Result<(), String> {
     if out.status.success() {
         Ok(())
     } else if String::from_utf8_lossy(&out.stderr).contains("-128") {
-        Err("已取消管理员授权。也可在 设置 › 模式 关闭独立模式，改用分流模式".into())
+        Err("已取消管理员授权。也可在 设置 › 连接方式 改用分流模式".into())
     } else {
         Err(format!("授权失败：{}", String::from_utf8_lossy(&out.stderr).trim()))
     }
@@ -218,7 +237,7 @@ fn start() -> Result<(), String> {
     let acc = Account::load();
     acc.validate()?;
     if !kernel_path().exists() {
-        return Err("内核未安装，请在 设置 › 内核 中下载".into());
+        return Err("内核未安装，请重新安装 1036VPN".into());
     }
     if TcpListener::bind(SOCKS).is_err() {
         return Err(format!("{SOCKS} 已被占用：可能 Docker EasyConnect 或另一个 zju-connect 正在运行"));
