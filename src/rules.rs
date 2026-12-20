@@ -60,7 +60,7 @@ pub fn fetch() {
         });
         status(&match result {
             Ok(n) => format!("已读取 {n} 条规则"),
-            Err(e) => format!("读取失败：{e}"),
+            Err(e) => format!("读取失败：{}", kernel::friendly(&e)),
         });
         FETCHING.store(false, Ordering::SeqCst);
         if was_running {

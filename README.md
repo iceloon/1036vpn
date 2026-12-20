@@ -30,6 +30,20 @@
 - **一键更新**：从本仓库的 Releases 检查新版本，下载后校验 SHA-256 再替换
 - **只存在本机**：账户保存在本机 600 权限的配置文件里，不上传，也不读写钥匙串
 
+## 与 EasyConnect 对比
+
+|  | **1036VPN** | EasyConnect 官方客户端 | docker-easyconnect |
+| --- | --- | --- | --- |
+| 安装体积 | **6.5 MB** 安装包，装好 14 MB（含内核） | 单位分发的 dmg | 镜像约 135–216 MB，另需 Docker Desktop |
+| 常驻后台 | **无**：内核只在连接时运行，退出 app 全部结束 | EasyMonitor、ECAgentProxy 以 root 常驻，结束后会被自动拉起 | 容器和 Docker 虚拟机常驻 |
+| 系统根证书 | **不安装** | 自动安装 Sangfor 根证书（系统和 Firefox），删除后会重新装回 | 不影响本机 |
+| 内存占用 | **app 约 16–18 MB** | 有用户反馈 EasyMonitor 长时间运行后超过 1 GB | 取决于 Docker 虚拟机配额 |
+| 断线自动重连 | **会话过期后自动重连 3 次** | — | — |
+| 分流 | **从服务器读取规则**，生成给 AI agent 的提示词 | 全局接管 | 提供代理端口，分流规则需自己写 |
+| Apple Silicon | **原生 arm64** | 视版本而定 | 原生镜像或 QEMU 模拟 |
+
+<sub>EasyConnect 和 docker-easyconnect 两列来自公开资料（[Soulike's Blog](https://soulike.tech/article/64)、[Lufs's Blog](https://blog.isteed.cc/post/fuck-easyconnect-on-macos)、[CSDN](https://blog.csdn.net/MatrixGod/article/details/82689446)、[Docker Hub](https://hub.docker.com/r/hagb/docker-easyconnect/tags)），不同版本可能有差异；「—」表示没有查到公开说明。1036VPN 的独立模式首次连接需要一次管理员授权，用来写入一条只允许启动内核的 sudoers 规则。</sub>
+
 ## 截图
 
 <p align="center">
@@ -57,7 +71,7 @@
 | 3. 连接 | 盾牌 › 打开开关。图标打对勾表示已连接 |
 
 > [!NOTE]
-> 证书必须是只含本人证书和私钥的 `.p12`，不能带 CA 证书链。
+> 单位下发的 `.p12` 证书直接选即可。zju-connect 只认「本人证书 + 私钥」，如果证书里带了 CA 证书链，点「保存」时会自动提取后另存为 `client.p12`。
 
 ### 独立模式
 

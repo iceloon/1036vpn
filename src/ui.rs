@@ -370,12 +370,14 @@ fn build_settings(mtm: MainThreadMarker, t: &Target) -> Settings {
     );
     let hint = wrap(
         mtm,
-        "证书需为只含本人证书和私钥的 .p12（不能带 CA 链）。账户和密码只保存在本机 \
+        "单位下发的 .p12 证书直接选即可，带 CA 链的会在保存时自动处理。账户和密码只保存在本机 \
          ~/Library/Application Support/1036VPN/config.toml（权限 600）。",
         11.0,
         PAGE_W - 2.0 * PAGE_PAD,
     );
     let account_status = label(mtm, "", 11.5, true);
+    account_status.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+    account_status.setContentCompressionResistancePriority_forOrientation(1.0, NSLayoutConstraintOrientation::Horizontal);
     let save_btn = button(mtm, "保存", t, sel!(saveAccount:));
     save_btn.setKeyEquivalent(&ns("\r"));
     let account_bottom = stack(mtm, &[&spacer(mtm), &account_status, &save_btn], false, 8.0);
@@ -429,9 +431,10 @@ fn build_settings(mtm: MainThreadMarker, t: &Target) -> Settings {
     let fetch_btn = button(mtm, "获取分流规则", t, sel!(fetchRules:));
     let copy_btn = button(mtm, "复制提示词", t, sel!(copyPrompt:));
     copy_btn.setKeyEquivalent(&ns("\r"));
-    let rules_status = label(mtm, "", 11.5, true);
-    let split_actions = stack(mtm, &[&copy_btn, &fetch_btn, &rules_status], false, 8.0);
-    let split_extra = stack(mtm, &[&rules_hint, &scroll, &split_actions], true, 8.0);
+    // 状态/报错单独一行、自动换行，不能把窗口撑宽
+    let rules_status = wrap(mtm, "", 11.5, desc_w);
+    let split_actions = stack(mtm, &[&copy_btn, &fetch_btn], false, 8.0);
+    let split_extra = stack(mtm, &[&rules_hint, &scroll, &split_actions, &rules_status], true, 8.0);
     split_extra.setEdgeInsets(NSEdgeInsets { top: 4.0, left: 0.0, bottom: 0.0, right: 0.0 });
     let split_card = card(
         mtm,
@@ -653,6 +656,7 @@ fn refresh_mode_tab(s: &Settings, rules_status: &str) {
     s.fetch_btn.setTitle(&ns(if rules.is_some() { "重新获取" } else { "获取分流规则" }));
     s.fetch_btn.setEnabled(!fetching);
     s.rules_status.setStringValue(&ns(rules_status));
+    s.rules_status.setHidden(rules_status.is_empty());
     let text = agent_prompt().unwrap_or_default();
     if s.prompt.string().to_string() != text {
         s.prompt.setString(&ns(&text)); // 只在内容变化时设置，避免滚动位置被重置
@@ -799,7 +803,7 @@ pub fn choose_cert() {
 
 pub fn save_account() {
     with_settings(|s, _| {
-        let a = Account {
+        let mut a = Account {
             server: s.server.stringValue().to_string(),
             port: s.port.stringValue().to_string().trim().parse().unwrap_or(443),
             username: s.username.stringValue().to_string(),
@@ -807,10 +811,21 @@ pub fn save_account() {
             cert_file: s.cert.stringValue().to_string(),
             cert_password: s.cert_pwd.stringValue().to_string(),
         };
+        let cert_note = match a.strip_ca_chain() {
+            Ok(true) => {
+                s.cert.setStringValue(&ns(&a.cert_file));
+                "（已自动去掉证书里的 CA 链）"
+            }
+            Ok(false) => "",
+            Err(e) => {
+                s.account_status.setStringValue(&ns(&e));
+                return;
+            }
+        };
         let note = match a.save() {
             Err(e) => format!("保存失败：{e}"),
-            Ok(()) if kernel::is_running() => "已保存，重新连接后生效".into(),
-            Ok(()) => "已保存".into(),
+            Ok(()) if kernel::is_running() => format!("已保存，重新连接后生效{cert_note}"),
+            Ok(()) => format!("已保存{cert_note}"),
         };
         s.account_status.setStringValue(&ns(&note));
     });
@@ -880,7 +895,7 @@ pub fn snapshot(dir: &str) {
         ("idle", Phase::Idle),
         ("connecting", Phase::Connecting("正在登录…".into())),
         ("connected", Phase::Connected(SystemTime::now())),
-        ("error", Phase::Error("证书无法解析：证书密码错误，或 p12 含 CA 链（需只含本人证书+私钥）".into())),
+        ("error", Phase::Error("证书无法解析：证书密码错误，或证书含 CA 链。到 设置 › 账户 点「保存」会自动处理 CA 链".into())),
     ];
     for (name, phase) in samples {
         state::with(|s| s.phase = phase);
@@ -896,6 +911,8 @@ pub fn snapshot(dir: &str) {
         s.tabs.setSelectedTabViewItemIndex(1);
     });
     let was = kernel::standalone();
+    // 很长的报错也不能把窗口撑宽
+    state::with(|s| s.rules_status = format!("读取失败：{}", kernel::friendly("2026/12/20 15:00:50 Decode certificate file error: pkcs12: expected exactly two safe bags in the PFX PDU")));
     for (name, standalone) in [("standalone", true), ("split", false)] {
         prefs::set_bool(prefs::STANDALONE, standalone);
         refresh();

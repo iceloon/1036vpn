@@ -386,12 +386,12 @@ fn wait_proxy_ready() {
     }
 }
 
-fn friendly(raw: &str) -> String {
+pub fn friendly(raw: &str) -> String {
     let l = raw.to_ascii_lowercase();
     if l.ends_with("eof") || l.contains("receiving") {
         format!("连接被服务器断开（会话可能已过期），自动重连 {MAX_RECONNECTS} 次未成功，请手动重连")
     } else if l.contains("decode certificate") {
-        "证书无法解析：证书密码错误，或 p12 含 CA 链（需只含本人证书+私钥）".into()
+        "证书无法解析：证书密码错误，或证书含 CA 链。到 设置 › 账户 点「保存」会自动处理 CA 链".into()
     } else if l.contains("read certificate") {
         "读取证书文件失败，请检查证书路径".into()
     } else if l.contains("cert") {
