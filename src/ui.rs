@@ -362,7 +362,7 @@ fn build_popover(mtm: MainThreadMarker, t: &Target) -> (Retained<NSPopover>, Pop
 
     let root = stack(mtm, &[&badge, &state, &timer, &meta, &message, &action, &chips, &sep, &footer], true, 4.0);
     root.setAlignment(NSLayoutAttribute::CenterX);
-    root.setEdgeInsets(NSEdgeInsets { top: 20.0, left: 16.0, bottom: 8.0, right: 16.0 });
+    root.setEdgeInsets(NSEdgeInsets { top: 20.0, left: 16.0, bottom: 10.0, right: 16.0 });
     root.setCustomSpacing_afterView(10.0, &badge);
     root.setCustomSpacing_afterView(2.0, &state);
     root.setCustomSpacing_afterView(14.0, &meta);
@@ -582,7 +582,8 @@ pub fn refresh() {
         }
         p.icon.setImage(symbol(sym).as_deref());
         p.icon.setContentTintColor(Some(&tone));
-        p.halo.setFillColor(&tone.colorWithAlphaComponent(0.14));
+        let glow = if matches!(phase, Phase::Idle) { 0.08 } else { 0.16 };
+        p.halo.setFillColor(&tone.colorWithAlphaComponent(glow));
         p.state.setStringValue(&ns(title));
 
         let timer = match &phase {
@@ -619,6 +620,12 @@ pub fn refresh() {
 
         p.chips.setHidden(!matches!(phase, Phase::Connected(_)));
         chip_titles(p);
+        // 各状态内容高度不同：弹窗跟着内容收放，不留空白
+        if let Some(vc) = u.popover.contentViewController() {
+            let root = vc.view();
+            root.layoutSubtreeIfNeeded();
+            u.popover.setContentSize(root.fittingSize());
+        }
 
         let (usym, tip, tint) = match &update {
             Update::Available(r) => ("arrow.down.circle.fill", format!("新版本 {} 可用", r.version), NSColor::controlAccentColor()),
