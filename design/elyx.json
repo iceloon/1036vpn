@@ -1,0 +1,5 @@
+{
+  "defaults": {"text": {"font": {"family": "PingFang SC", "style": "Regular"}, "fontSize": 13}},
+  "canvasColor": {"file": "tokens/colors.elyx", "token": "colors.canvas"},
+  "assets": {"include": ["icons"]}
+}

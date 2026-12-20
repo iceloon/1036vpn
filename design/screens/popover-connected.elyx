@@ -1,0 +1,155 @@
+import "tokens/colors.elyx" as c
+import "components/controls.elyx" as controls
+import "components/rows.elyx" as rows
+import "blocks/popover.elyx" as pop
+
+popoverConnected = frame : pop.popoverShell {
+  doc: "已连接：点击菜单栏图标弹出的主界面",
+  left: 0px,
+  top: 0px,
+  overrides: [
+    insert(header),
+    insert(statusCard, after = header),
+    insert(modeSection, after = statusCard),
+    insert(sitesSection, after = modeSection),
+    insert(menuDivider, after = sitesSection),
+    insert(menuList, after = menuDivider)
+  ]
+}
+
+header = frame : pop.popoverHeader {}
+
+statusCard = frame : pop.card {
+  overrides: [
+    insert(statusTop),
+    insert(statusDivider, after = statusTop),
+    insert(ipRow, after = statusDivider),
+    insert(socksRow, after = ipRow),
+    insert(httpRow, after = socksRow),
+    insert(dnsRow, after = httpRow)
+  ]
+}
+
+statusTop = frame {
+  children: [statusPill, uptime],
+  width: 100%,
+  layout: {stack: {direction: .row, justify-content: .space-between, align-items: .center}},
+
+  statusPill = frame : controls.pill {}
+  uptime = text {contents: "已连接 2 小时 14 分", font-size: 11, fill: c.colors.label-tertiary}
+}
+
+statusDivider = frame : rows.divider {width: 100%}
+
+ipRow = frame : rows.infoRow {
+  doc: "点击数值即复制到剪贴板",
+  width: 100%,
+  infoLabel {contents: "内网 IP"}
+  infoValueGroup {
+    infoValue {contents: "10.150.208.58"}
+  }
+}
+
+socksRow = frame : rows.infoRow {
+  width: 100%,
+  infoLabel {contents: "SOCKS5 代理"}
+}
+
+httpRow = frame : rows.infoRow {
+  width: 100%,
+  infoLabel {contents: "HTTP 代理"}
+  infoValueGroup {
+    infoValue {contents: "127.0.0.1:1081"}
+  }
+}
+
+dnsRow = frame : rows.infoRow {
+  width: 100%,
+  infoLabel {contents: "内网 DNS"}
+  infoValueGroup {
+    infoValue {contents: "10.0.0.53"}
+    infoCopy {display: .none}
+  }
+}
+
+modeSection = frame : pop.section {
+  doc: "连接中不可切换模式；切到独立模式会要求管理员密码",
+  sectionHeading {contents: "连接模式"}
+  overrides: [insert(modeSwitch, after = pop.section.sectionHeading), insert(sfmStatus, after = modeSwitch)]
+}
+
+modeSwitch = frame : controls.segmented {
+  width: 100%,
+  segmentA {
+    segmentALabel {contents: "普通模式 · 配合 SFM"}
+  }
+  segmentB {
+    segmentBLabel {contents: "独立模式"}
+  }
+}
+
+sfmStatus = frame {
+  children: [sfmDot, sfmText],
+  layout: {stack: {direction: .row, align-items: .center, item-gap: 6px}},
+  padding: [2px, 2px],
+
+  sfmDot = shape {type: .ellipse, width: 6px, height: 6px, fill: c.colors.green}
+  sfmText = text {contents: "SFM 运行中 · 1036vpn 分组已指向 127.0.0.1:1080", font-size: 11, fill: c.colors.label-secondary}
+}
+
+sitesSection = frame : pop.section {
+  sectionHeading {contents: "内网站点"}
+  overrides: [insert(siteOA, after = pop.section.sectionHeading), insert(siteDisk, after = siteOA), insert(siteCms, after = siteDisk)]
+}
+
+siteOA = frame : rows.siteRow {
+  width: 100%,
+  siteLead {
+    siteBadge {
+      siteLetter {contents: "OA"}
+    }
+    siteText {
+      siteName {contents: "OA 办公"}
+      siteDomain {contents: "oa.corp.example"}
+    }
+  }
+}
+
+siteDisk = frame : rows.siteRow {
+  width: 100%,
+  siteLead {
+    siteBadge {
+      fill[0].color: c.colors.green-soft,
+      siteLetter {contents: "盘", fill[0].color: c.colors.green}
+    }
+    siteText {
+      siteName {contents: "企业网盘"}
+      siteDomain {contents: "disk.corp.example"}
+    }
+  }
+}
+
+siteCms = frame : rows.siteRow {
+  width: 100%,
+  siteLead {
+    siteBadge {
+      fill[0].color: c.colors.orange-soft,
+      siteLetter {contents: "C", fill[0].color: c.colors.orange}
+    }
+    siteText {
+      siteName {contents: "内容管理"}
+      siteDomain {contents: "cms.corp.example"}
+    }
+  }
+}
+
+menuDivider = frame : rows.divider {width: 100%}
+
+menuList = frame : pop.popoverMenu {
+  width: 100%,
+
+  @with-variant(rows.menuRowHighlighted)
+  menuSettings {
+    doc: "鼠标悬停时的高亮样式"
+  }
+}

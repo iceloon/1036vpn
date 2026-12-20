@@ -1,0 +1,98 @@
+import "tokens/colors.elyx" as c
+import "components/controls.elyx" as controls
+import "icons/cpu.svg" as cpuIcon
+
+// 当前内核卡片
+export kernelCard = frame {
+  left: 0px,
+  top: 0px,
+  width: 564px,
+  layout: {stack: {justify-content: .space-between, align-items: .center}},
+  fill: c.colors.surface,
+  border: {color: c.colors.control-border, width: 0.5px},
+  corner-radius: 9px,
+  padding: [12px, 14px],
+  children: [kernelLead, kernelStatus],
+
+  kernelLead = frame {
+    layout: {stack: {align-items: .center, item-gap: 12px}},
+    children: [kernelIconTile, kernelInfo],
+
+    kernelIconTile = frame {
+      width: 40px,
+      height: 40px,
+      layout: {stack: {justify-content: .center, align-items: .center}},
+      fill: c.colors.accent-soft,
+      corner-radius: 9px,
+      children: kernelIcon,
+
+      kernelIcon = asset {
+        width: 22px,
+        height: 22px,
+        fill: c.colors.accent,
+        contents: cpuIcon
+      }
+    }
+
+    kernelInfo = frame {
+      layout: {stack: {direction: .column, item-gap: 2px}},
+      children: [kernelName, kernelMeta, kernelPath],
+
+      kernelName = text {
+        fill: c.colors.label,
+        contents: "zju-connect v1.3.1",
+        font-size: 14,
+        font-style: "Semibold"
+      }
+
+      kernelMeta = text {
+        fill: c.colors.label-secondary,
+        contents: "darwin-arm64 · 发布于 2026-08-24 · SHA-256 已校验",
+        font-size: 11
+      }
+
+      kernelPath = text {
+        fill: c.colors.label-tertiary,
+        contents: "~/Library/Application Support/1036VPN/kernel/zju-connect",
+        font-size: 10,
+        font-family: "Menlo"
+      }
+    }
+  }
+
+  kernelStatus = frame : controls.pill {
+    pillLabel {
+      contents: "运行中"
+    }
+  }
+}
+
+// 偏好开关行：标题/说明 + 右侧控件
+export preferenceRow = frame {
+  left: 0px,
+  top: 120px,
+  width: 564px,
+  layout: {stack: {justify-content: .space-between, align-items: .center}},
+  border: {color: c.colors.separator, sides: .bottom},
+  padding: [8px, 0px],
+  children: [preferenceText, preferenceToggle],
+
+  preferenceText = frame {
+    layout: {stack: {direction: .column, item-gap: 2px}},
+    children: [preferenceTitle, preferenceDetail],
+
+    preferenceTitle = text {
+      fill: c.colors.label,
+      contents: "偏好设置",
+      font-size: 13
+    }
+
+    preferenceDetail = text {
+      fill: c.colors.label-secondary,
+      contents: "说明",
+      font-size: 11
+    }
+  }
+
+  preferenceToggle = frame : controls.toggle {}
+}

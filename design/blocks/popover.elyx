@@ -1,0 +1,129 @@
+import "tokens/colors.elyx" as c
+import "components/controls.elyx" as controls
+import "components/rows.elyx" as rows
+import "icons/shield-check.svg" as shieldCheckIcon
+import "icons/gear.svg" as gearIcon
+import "icons/arrow-down-circle.svg" as updateIcon
+import "icons/power.svg" as powerIcon
+
+// App 图标：蓝色渐变圆角方块 + 盾牌
+export appIcon = frame {
+  children: appIconGlyph,
+  left: 0px,
+  top: 0px,
+  width: 30px,
+  height: 30px,
+  layout: {stack: {direction: .row, justify-content: .center, align-items: .center}},
+  corner-radius: 7px,
+  corner-smoothing: 0.6,
+  fill: {linear-gradient: {angle: 90deg, stops: [stop(0%, #3D8BFF), stop(100%, #0A5BD8)]}},
+
+  appIconGlyph = asset {width: 18px, height: 18px, contents: shieldCheckIcon, fill: c.colors.white}
+}
+
+// 弹窗外壳：各状态把内容插入这里
+export popoverShell = frame {
+  left: 0px,
+  top: 80px,
+  width: 320px,
+  layout: {stack: {direction: .column, item-gap: 6px}},
+  padding: [6px, 6px, 6px, 6px],
+  corner-radius: 12px,
+  fill: c.colors.popover,
+  border: {color: rgba(0, 0, 0, 0.12), width: 0.5px, position: .outside},
+  shadow: {drop-shadow: {color: c.colors.shadow, offset: point(0, 12), blur-radius: 32}}
+}
+
+// 弹窗顶部：图标、名称、服务器、总开关
+export popoverHeader = frame {
+  children: [headerLead, headerToggle],
+  left: 400px,
+  top: 0px,
+  width: 308px,
+  layout: {stack: {direction: .row, justify-content: .space-between, align-items: .center}},
+  padding: [6px, 6px, 4px, 6px],
+
+  headerLead = frame {
+    children: [headerIcon, headerText],
+    layout: {stack: {direction: .row, align-items: .center, item-gap: 10px}},
+
+    headerIcon = frame : appIcon {}
+
+    headerText = frame {
+      children: [headerTitle, headerSubtitle],
+      layout: {stack: {direction: .column, item-gap: 1px}},
+
+      headerTitle = text {contents: "1036VPN", font-size: 13, font-style: "Semibold", fill: c.colors.label}
+      headerSubtitle = text {contents: "vpn.example.com", font-family: "Menlo", font-size: 10.5, fill: c.colors.label-tertiary}
+    }
+  }
+
+  headerToggle = frame : controls.toggle {}
+}
+
+// 卡片容器：白底圆角，用于状态信息
+export card = frame {
+  left: 400px,
+  top: 80px,
+  width: 308px,
+  layout: {stack: {direction: .column, item-gap: 8px}},
+  padding: 10px,
+  corner-radius: 9px,
+  fill: c.colors.surface,
+  border: {color: rgba(0, 0, 0, 0.05), width: 0.5px}
+}
+
+// 分组：标题 + 内容
+export section = frame {
+  children: sectionHeading,
+  left: 400px,
+  top: 200px,
+  width: 308px,
+  layout: {stack: {direction: .column, item-gap: 4px}},
+  padding: [2px, 4px],
+
+  sectionHeading = text {contents: "分组", font-size: 11, font-style: "Medium", fill: c.colors.label-tertiary, left: 0px}
+}
+
+// 弹窗底部菜单
+export popoverMenu = frame {
+  left: 400px,
+  top: 320px,
+  children: [menuLogs, menuSettings, menuUpdate, menuQuit],
+  width: 308px,
+  layout: {stack: {direction: .column, item-gap: 0px}},
+
+  menuLogs = frame : rows.menuRow {
+    width: 100%,
+    menuLead {
+      menuLabel {contents: "查看日志…"}
+    }
+  }
+
+  menuSettings = frame : rows.menuRow {
+    width: 100%,
+    menuLead {
+      menuIcon {contents: gearIcon}
+      menuLabel {contents: "设置…"}
+    }
+    menuTrail {contents: "⌘,"}
+  }
+
+  menuUpdate = frame : rows.menuRow {
+    width: 100%,
+    menuLead {
+      menuIcon {contents: updateIcon}
+      menuLabel {contents: "内核更新"}
+    }
+    menuTrail {contents: "v1.3.2 可用", fill[0].color: c.colors.accent}
+  }
+
+  menuQuit = frame : rows.menuRow {
+    width: 100%,
+    menuLead {
+      menuIcon {contents: powerIcon}
+      menuLabel {contents: "退出（断开 VPN）"}
+    }
+    menuTrail {contents: "⌘Q"}
+  }
+}

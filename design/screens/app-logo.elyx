@@ -1,0 +1,130 @@
+import "icons/logo/shield-solid.svg" as shieldSolid
+import "icons/logo/fingerprint.svg" as fingerprint
+
+logoFingerShield = frame {
+  doc: "方案 A1 · 指纹盾牌：品牌蓝底（#1746A0）+ 白盾，盾内渐变指纹",
+  left: 0px,
+  top: 0px,
+  width: 512px,
+  height: 512px,
+  layout: {stack: {justify-content: .center, align-items: .center}},
+  children: fingerShieldTile,
+
+  fingerShieldTile = frame {
+    width: 412px,
+    height: 412px,
+    fill: {
+      linear-gradient: {
+        angle: 160deg,
+        stops: [
+          stop(0%, rgb(16.4706%, 38.4314%, 78.4314%)),
+          stop(55%, rgb(9.0196%, 27.451%, 62.7451%)),
+          stop(100%, rgb(5.8824%, 20.3922%, 49.0196%))
+        ]
+      }
+    },
+    shadow: {
+      drop-shadow: {
+        color: rgb(4.3137%, 16.4706%, 41.9608%, 33.3333%),
+        offset: point(0px, 10px),
+        blur-radius: 24px
+      }
+    },
+    corner-radius: 92px,
+    corner-smoothing: 0.6,
+    children: [fingerShield, fingerShieldPrint],
+
+    fingerShield = asset {
+      left: 76px,
+      top: 76px,
+      width: 260px,
+      height: 260px,
+      fill: .white,
+      contents: shieldSolid
+    }
+
+    fingerShieldPrint = asset {
+      left: 124px,
+      top: 132px,
+      width: 164px,
+      height: 164px,
+      fill: {
+        linear-gradient: {
+          angle: 135deg,
+          stops: [
+            stop(0%, rgb(9.0196%, 27.451%, 62.7451%)),
+            stop(100%, rgb(12.1569%, 71.3726%, 94.1176%))
+          ]
+        }
+      },
+      contents: fingerprint
+    }
+  }
+}
+
+logoFinger = frame {
+  doc: "方案 A2 · 发光指纹：去掉盾牌，品牌蓝底上白→青渐变指纹带微光，更接近 Touch ID",
+  left: 860px,
+  top: 0px,
+  width: 512px,
+  height: 512px,
+  layout: {stack: {justify-content: .center, align-items: .center}},
+  children: fingerTile,
+
+  fingerTile = frame {
+    width: 412px,
+    height: 412px,
+    fill: {
+      linear-gradient: {
+        angle: 160deg,
+        stops: [
+          stop(0%, rgb(16.4706%, 38.4314%, 78.4314%)),
+          stop(55%, rgb(9.0196%, 27.451%, 62.7451%)),
+          stop(100%, rgb(5.8824%, 20.3922%, 49.0196%))
+        ]
+      }
+    },
+    shadow: {
+      drop-shadow: {
+        color: rgb(4.3137%, 16.4706%, 41.9608%, 33.3333%),
+        offset: point(0px, 10px),
+        blur-radius: 24px
+      }
+    },
+    corner-radius: 92px,
+    corner-smoothing: 0.6,
+    children: [fingerGlow, fingerPrint],
+
+    fingerGlow = frame {
+      doc: "指纹背后的柔光（径向渐变代替模糊）",
+      left: 46px,
+      top: 46px,
+      width: 320px,
+      height: 320px,
+      fill: {
+        radial-gradient: {
+          stops: [
+            stop(0%, rgb(36.8627%, 88.2353%, 100%, 40%)),
+            stop(45%, rgb(24.7059%, 66.2745%, 96.0784%, 20%)),
+            stop(100%, rgb(9.0196%, 27.451%, 62.7451%, 0%))
+          ]
+        }
+      },
+      corner-radius: 160px
+    }
+
+    fingerPrint = asset {
+      left: 86px,
+      top: 86px,
+      width: 240px,
+      height: 240px,
+      fill: {
+        linear-gradient: {
+          angle: 135deg,
+          stops: [stop(0%, .white), stop(100%, rgb(36.8627%, 88.2353%, 100%))]
+        }
+      },
+      contents: fingerprint
+    }
+  }
+}

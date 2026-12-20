@@ -1,0 +1,121 @@
+import "tokens/colors.elyx" as c
+import "icons/shield-slash.svg" as idleIcon
+import "icons/shield-dots.svg" as connectingIcon
+import "icons/shield-check.svg" as connectedIcon
+import "icons/shield-alert.svg" as errorIcon
+
+menubarIcons = frame {
+  doc: "菜单栏图标 4 种状态：前三态为模板图标，随菜单栏明暗自动着色；异常态用红色",
+  left: 0px,
+  top: 0px,
+  layout: {stack: {item-gap: 16px}},
+  fill: c.colors.window,
+  corner-radius: 12px,
+  padding: 20px,
+  children: [stateIdle, stateConnecting, stateConnected, stateError],
+
+  stateIdle = frame : stateCell {
+    menubarStrip {
+      stripIcon {
+        fill[0].color: c.colors.label-secondary,
+        contents: idleIcon
+      }
+    }
+
+    stateDetail {
+      contents: "图标半透明"
+    }
+
+    stateName {
+      contents: "未连接"
+    }
+  }
+
+  stateConnecting = frame : stateCell {
+    menubarStrip {
+      stripIcon {
+        contents: connectingIcon
+      }
+    }
+
+    stateName {
+      contents: "连接中"
+    }
+
+    stateDetail {
+      contents: "三点依次闪烁"
+    }
+  }
+
+  stateConnected = frame : stateCell {
+    menubarStrip {
+      stripIcon {
+        contents: connectedIcon
+      }
+    }
+
+    stateName {
+      contents: "已连接"
+    }
+
+    stateDetail {
+      contents: "盾牌 + 对勾"
+    }
+  }
+
+  stateError = frame : stateCell {
+    menubarStrip {
+      stripIcon {
+        fill[0].color: c.colors.red,
+        contents: errorIcon
+      }
+    }
+
+    stateDetail {
+      contents: "断线或登录失败"
+    }
+
+    stateName {
+      contents: "异常"
+    }
+  }
+}
+
+stateCell = frame {
+  left: 0px,
+  top: 260px,
+  width: 150px,
+  layout: {stack: {direction: .column, align-items: .center, item-gap: 6px}},
+  padding: [0px, 0px, 4px],
+  children: [menubarStrip, stateName, stateDetail],
+
+  menubarStrip = frame {
+    width: 150px,
+    height: 28px,
+    layout: {stack: {justify-content: .center, align-items: .center}},
+    fill: c.colors.menubar,
+    border: {color: c.colors.separator, width: 0.5px},
+    corner-radius: 6px,
+    children: stripIcon,
+
+    stripIcon = asset {
+      width: 18px,
+      height: 18px,
+      fill: c.colors.label,
+      contents: connectedIcon
+    }
+  }
+
+  stateName = text {
+    fill: c.colors.label,
+    contents: "状态",
+    font-size: 12,
+    font-style: "Medium"
+  }
+
+  stateDetail = text {
+    fill: c.colors.label-secondary,
+    contents: "说明",
+    font-size: 11
+  }
+}

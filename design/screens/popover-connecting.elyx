@@ -1,0 +1,77 @@
+import "tokens/colors.elyx" as c
+import "components/controls.elyx" as controls
+import "components/rows.elyx" as rows
+import "blocks/popover.elyx" as pop
+
+popoverConnecting = frame : pop.popoverShell {
+  doc: "连接中：逐步显示登录进度，可取消",
+  left: 0px,
+  top: 0px,
+  overrides: [
+    insert(header),
+    insert(progressCard, after = header),
+    insert(menuDivider, after = progressCard),
+    insert(menuList, after = menuDivider)
+  ]
+}
+
+header = frame : pop.popoverHeader {
+  headerToggle {opacity: 0.5}
+}
+
+progressCard = frame : pop.card {
+  overrides: [
+    insert(statusTop),
+    insert(cardDivider, after = statusTop),
+    insert(stepPassword, after = cardDivider),
+    insert(stepCert, after = stepPassword),
+    insert(stepTunnel, after = stepCert),
+    insert(stepDns, after = stepTunnel),
+    insert(cancelButton, after = stepDns)
+  ]
+}
+
+statusTop = frame {
+  children: [statusPill, elapsed],
+  width: 100%,
+  layout: {stack: {direction: .row, justify-content: .space-between, align-items: .center}},
+
+  statusPill = frame : controls.pillConnecting {}
+  elapsed = text {contents: "普通模式 · 已用时 1.2s", font-size: 11, fill: c.colors.label-tertiary}
+}
+
+cardDivider = frame : rows.divider {width: 100%}
+
+stepPassword = frame : rows.stepRow {
+  width: 100%,
+  stepLabel {contents: "验证账号密码"}
+  stepMeta {contents: "0.3s"}
+}
+
+stepCert = frame : rows.stepRow {
+  width: 100%,
+  stepLabel {contents: "提交客户端证书"}
+  stepMeta {contents: "0.4s"}
+}
+
+stepTunnel = frame : rows.stepActive {
+  width: 100%,
+  stepLabel {contents: "建立加密隧道"}
+  stepMeta {contents: "203.0.113.10:443"}
+}
+
+stepDns = frame : rows.stepPending {
+  width: 100%,
+  stepLabel {contents: "获取内网 DNS 并启动代理"}
+  stepMeta {display: .none}
+}
+
+cancelButton = frame : controls.button {
+  width: 100%,
+  padding: [6px, 12px],
+  buttonLabel {contents: "取消"}
+}
+
+menuDivider = frame : rows.divider {width: 100%}
+
+menuList = frame : pop.popoverMenu {width: 100%}

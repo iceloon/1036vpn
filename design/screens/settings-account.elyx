@@ -1,0 +1,178 @@
+import "tokens/colors.elyx" as c
+import "components/controls.elyx" as controls
+import "components/rows.elyx" as rows
+import "blocks/window.elyx" as win
+import "icons/key.svg" as keyIcon
+import "icons/seal.svg" as sealIcon
+import "icons/check-circle.svg" as checkIcon
+
+settingsAccount = frame : win.settingsWindow {
+  doc: "设置 › 账户：登录凭据与客户端证书",
+  left: 0px,
+  top: 0px,
+
+  windowBody {
+    overrides: [
+      insert(serverRow),
+      insert(userRow, after = serverRow),
+      insert(passwordRow, after = userRow),
+      insert(sectionDivider, after = passwordRow),
+      insert(certRow, after = sectionDivider),
+      insert(certPasswordRow, after = certRow),
+      insert(footer, after = certPasswordRow)
+    ]
+  }
+}
+
+serverRow = frame : win.formRow {
+  formLabelBox {
+    formLabel {contents: "服务器："}
+  }
+  formField {
+    overrides: [insert(serverFields)]
+  }
+}
+
+serverFields = frame {
+  children: [serverAddress, serverColon, serverPort],
+  layout: {stack: {direction: .row, align-items: .center, item-gap: 6px}},
+
+  serverAddress = frame : controls.textField {
+    width: 240px,
+    fieldText {contents: "vpn.example.com"}
+  }
+  serverColon = text {contents: "端口", font-size: 12, fill: c.colors.label-secondary}
+  serverPort = frame : controls.textField {
+    width: 64px,
+    fieldText {contents: "443"}
+  }
+}
+
+userRow = frame : win.formRow {
+  formLabelBox {
+    formLabel {contents: "用户名："}
+  }
+  formField {
+    overrides: [insert(userField)]
+  }
+}
+
+userField = frame : controls.textField {
+  fieldText {contents: "zhangsan"}
+}
+
+passwordRow = frame : win.formRow {
+  formLabelBox {
+    formLabel {contents: "密码："}
+  }
+  formField {
+    overrides: [insert(passwordField), insert(passwordHint, after = passwordField)]
+  }
+}
+
+passwordField = frame : controls.textFieldFocused {
+  fieldText {contents: "••••••••••", letter-spacing: 10%}
+}
+
+passwordHint = frame {
+  children: [passwordHintIcon, passwordHintText],
+  layout: {stack: {direction: .row, align-items: .center, item-gap: 5px}},
+
+  passwordHintIcon = asset {width: 12px, height: 12px, contents: keyIcon, fill: c.colors.label-secondary}
+  passwordHintText = text {contents: "保存在 macOS 钥匙串中，不写入任何配置文件", font-size: 11, fill: c.colors.label-secondary}
+}
+
+sectionDivider = frame : rows.divider {width: 100%}
+
+certRow = frame : win.formRow {
+  formLabelBox {
+    formLabel {contents: "客户端证书："}
+  }
+  formField {
+    overrides: [insert(certCard), insert(certHint, after = certCard)]
+  }
+}
+
+certCard = frame {
+  doc: "导入后显示证书主体、签发者和有效期；到期前 30 天在菜单栏提醒",
+  children: [certLead, certChoose],
+  width: 100%,
+  layout: {stack: {direction: .row, justify-content: .space-between, align-items: .center}},
+  padding: [10px, 12px],
+  corner-radius: 8px,
+  fill: c.colors.surface,
+  border: {color: c.colors.control-border, width: 0.5px},
+
+  certLead = frame {
+    children: [certIconTile, certInfo],
+    layout: {stack: {direction: .row, align-items: .center, item-gap: 10px}},
+
+    certIconTile = frame {
+      children: certIcon,
+      width: 34px,
+      height: 34px,
+      layout: {stack: {direction: .row, justify-content: .center, align-items: .center}},
+      corner-radius: 8px,
+      fill: c.colors.orange-soft,
+
+      certIcon = asset {width: 20px, height: 20px, contents: sealIcon, fill: c.colors.orange}
+    }
+
+    certInfo = frame {
+      children: [certName, certSubject, certValidity],
+      layout: {stack: {direction: .column, item-gap: 2px}},
+
+      certName = text {contents: "张三-证书.p12", font-size: 13, font-style: "Medium", fill: c.colors.label}
+      certSubject = text {contents: "CN=张三 · 签发者 企业 CA", font-size: 11, fill: c.colors.label-secondary}
+
+      certValidity = frame {
+        children: [certValidIcon, certValidText],
+        layout: {stack: {direction: .row, align-items: .center, item-gap: 4px}},
+
+        certValidIcon = asset {width: 11px, height: 11px, contents: checkIcon, fill: c.colors.green}
+        certValidText = text {contents: "有效期至 2029-06-11", font-size: 11, fill: c.colors.green}
+      }
+    }
+  }
+
+  certChoose = frame : controls.button {
+    buttonLabel {contents: "选择…"}
+  }
+}
+
+certHint = text : win.formHint {
+  contents: "证书中若包含 CA 链，导入时会自动转换为只含本人证书和私钥的格式（zju-connect 要求）。"
+}
+
+certPasswordRow = frame : win.formRow {
+  formLabelBox {
+    formLabel {contents: "证书密码："}
+  }
+  formField {
+    overrides: [insert(certPasswordField)]
+  }
+}
+
+certPasswordField = frame : controls.textField {
+  width: 160px,
+  fieldText {contents: "•", letter-spacing: 10%}
+}
+
+footer = frame {
+  children: [testResult, testButton],
+  width: 100%,
+  layout: {stack: {direction: .row, justify-content: .end, align-items: .center, item-gap: 10px}},
+  padding-top: 4px,
+
+  testResult = frame {
+    children: [testResultIcon, testResultText],
+    layout: {stack: {direction: .row, align-items: .center, item-gap: 5px}},
+
+    testResultIcon = asset {width: 12px, height: 12px, contents: checkIcon, fill: c.colors.green}
+    testResultText = text {contents: "上次测试：登录成功 · 1.6s", font-size: 11, fill: c.colors.label-secondary}
+  }
+
+  testButton = frame : controls.button {
+    buttonLabel {contents: "测试登录"}
+  }
+}

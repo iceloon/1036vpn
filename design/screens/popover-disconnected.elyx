@@ -1,0 +1,104 @@
+import "tokens/colors.elyx" as c
+import "components/controls.elyx" as controls
+import "components/rows.elyx" as rows
+import "blocks/popover.elyx" as pop
+
+popoverDisconnected = frame : pop.popoverShell {
+  doc: "未连接：显示连接按钮和端口冲突提示",
+  left: 0px,
+  top: 0px,
+  overrides: [
+    insert(header),
+    insert(statusCard, after = header),
+    insert(portWarning, after = statusCard),
+    insert(modeSection, after = portWarning),
+    insert(menuDivider, after = modeSection),
+    insert(menuList, after = menuDivider)
+  ]
+}
+
+header = frame : pop.popoverHeader {
+  @with-variant(controls.toggleOff)
+  headerToggle {}
+}
+
+statusCard = frame : pop.card {
+  overrides: [insert(statusTop), insert(connectButton, after = statusTop), insert(accountHint, after = connectButton)]
+}
+
+statusTop = frame {
+  children: [statusPill, lastSeen],
+  width: 100%,
+  layout: {stack: {direction: .row, justify-content: .space-between, align-items: .center}},
+
+  statusPill = frame : controls.pillIdle {}
+  lastSeen = text {contents: "上次连接：今天 09:06", font-size: 11, fill: c.colors.label-tertiary}
+}
+
+connectButton = frame : controls.buttonPrimary {
+  width: 100%,
+  padding: [7px, 12px],
+  buttonLabel {contents: "连接公司 VPN", font-style: "Medium"}
+}
+
+accountHint = text {
+  width: 100%,
+  contents: "账户 zhangsan · 证书有效期至 2029-06-11",
+  font-size: 11,
+  fill: c.colors.label-tertiary,
+  align: .center
+}
+
+portWarning = frame : rows.banner {
+  doc: "连接前检测到 1080 端口被占用时显示",
+  width: 100%,
+  bannerText {
+    width: 270px,
+    bannerTitle {contents: "1080 端口被占用"}
+    bannerMessage {contents: "Docker 版 EasyConnect（docker-easyconnect）正在运行。"}
+  }
+  overrides: [insert(stopDockerButton, after = rows.banner.bannerText)]
+}
+
+stopDockerButton = frame : controls.button {
+  ignore-stack: .true,
+  right: 10px,
+  top: 10px,
+  padding: [2px, 8px],
+  buttonLabel {contents: "停止容器", font-size: 11.5}
+}
+
+modeSection = frame : pop.section {
+  sectionHeading {contents: "连接模式"}
+  overrides: [insert(modeSwitch, after = pop.section.sectionHeading), insert(sfmStatus, after = modeSwitch)]
+}
+
+modeSwitch = frame : controls.segmented {
+  width: 100%,
+  segmentA {
+    segmentALabel {contents: "普通模式 · 配合 SFM"}
+  }
+  segmentB {
+    segmentBLabel {contents: "独立模式"}
+  }
+}
+
+sfmStatus = frame {
+  children: [sfmDot, sfmText],
+  layout: {stack: {direction: .row, align-items: .center, item-gap: 6px}},
+  padding: [2px, 2px],
+
+  sfmDot = shape {type: .ellipse, width: 6px, height: 6px, fill: c.colors.green}
+  sfmText = text {contents: "SFM 运行中 · 1036vpn 分组已指向 127.0.0.1:1080", font-size: 11, fill: c.colors.label-secondary}
+}
+
+menuDivider = frame : rows.divider {width: 100%}
+
+menuList = frame : pop.popoverMenu {
+  width: 100%,
+  menuQuit {
+    menuLead {
+      menuLabel {contents: "退出"}
+    }
+  }
+}

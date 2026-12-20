@@ -1,0 +1,135 @@
+import "tokens/colors.elyx" as c
+import "icons/slider.svg" as sliderIcon
+import "icons/person.svg" as personIcon
+import "icons/network.svg" as networkIcon
+import "icons/cpu.svg" as cpuIcon
+import "icons/info.svg" as infoIcon
+
+// 设置窗口外壳：标题栏 + 标签栏 + 内容区
+export settingsWindow = frame {
+  children: [titleBar, toolbar, windowBody],
+  left: 0px,
+  top: 0px,
+  width: 620px,
+  layout: {stack: {direction: .column}},
+  corner-radius: 10px,
+  overflow: .clip,
+  fill: c.colors.window,
+  border: {color: rgba(0, 0, 0, 0.18), width: 0.5px, position: .outside},
+  shadow: {drop-shadow: {color: rgba(0, 0, 0, 0.25), offset: point(0, 16), blur-radius: 40}},
+
+  titleBar = frame {
+    children: [trafficLights, windowTitle],
+    width: 100%,
+    height: 30px,
+    padding: [0px, 12px],
+
+    trafficLights = frame {
+      children: [lightClose, lightMin, lightZoom],
+      left: 12px,
+      top: 9px,
+      layout: {stack: {direction: .row, item-gap: 8px}},
+
+      lightClose = shape {type: .ellipse, width: 12px, height: 12px, fill: #FF5F57, border: {color: rgba(0, 0, 0, 0.12), width: 0.5px}}
+      lightMin = shape {type: .ellipse, width: 12px, height: 12px, fill: #D9D9DC, border: {color: rgba(0, 0, 0, 0.12), width: 0.5px}}
+      lightZoom = shape {type: .ellipse, width: 12px, height: 12px, fill: #D9D9DC, border: {color: rgba(0, 0, 0, 0.12), width: 0.5px}}
+    }
+
+    windowTitle = text {left: 0px, right: 0px, top: 7px, contents: "账户", font-size: 13, font-style: "Semibold", fill: c.colors.label, align: .center}
+  }
+
+  toolbar = frame {
+    children: [tabGeneral, tabAccount, tabNetwork, tabKernel, tabAbout],
+    width: 100%,
+    layout: {stack: {direction: .row, justify-content: .center, item-gap: 4px}},
+    padding: [2px, 12px, 8px, 12px],
+    border: {color: c.colors.separator, width: 1px, sides: [.bottom]},
+
+    tabGeneral = frame : tab {
+      tabIcon {contents: sliderIcon}
+      tabLabel {contents: "通用"}
+    }
+
+    tabAccount = frame : tabSelected {
+      tabIcon {contents: personIcon}
+      tabLabel {contents: "账户"}
+    }
+
+    tabNetwork = frame : tab {
+      tabIcon {contents: networkIcon}
+      tabLabel {contents: "网络"}
+    }
+
+    tabKernel = frame : tab {
+      tabIcon {contents: cpuIcon}
+      tabLabel {contents: "内核"}
+    }
+
+    tabAbout = frame : tab {
+      tabIcon {contents: infoIcon}
+      tabLabel {contents: "关于"}
+    }
+  }
+
+  windowBody = frame {
+    width: 100%,
+    layout: {stack: {direction: .column, item-gap: 14px}},
+    padding: [20px, 28px, 22px, 28px]
+  }
+}
+
+// 标签栏按钮
+@variants(tabSelected)
+export tab = frame {
+  children: [tabIcon, tabLabel],
+  left: 700px,
+  top: 0px,
+  width: 60px,
+  layout: {stack: {direction: .column, align-items: .center, item-gap: 3px}},
+  padding: [5px, 4px],
+  corner-radius: 6px,
+
+  tabIcon = asset {width: 20px, height: 20px, contents: sliderIcon, fill: c.colors.label-secondary}
+  tabLabel = text {contents: "标签", font-size: 11, fill: c.colors.label-secondary}
+}
+
+tabSelected = frame : tab {
+  left: 700px,
+  top: 80px,
+  fill: rgba(0, 0, 0, 0.07),
+  tabIcon {fill[0].color: c.colors.accent}
+  tabLabel {fill[0].color: c.colors.label}
+}
+
+// 表单行：右对齐标签 + 控件区（控件插入 formField）
+export formRow = frame {
+  children: [formLabelBox, formField],
+  left: 700px,
+  top: 180px,
+  width: 564px,
+  layout: {stack: {direction: .row, align-items: .start, item-gap: 12px}},
+
+  formLabelBox = frame {
+    children: formLabel,
+    width: 110px,
+    layout: {stack: {direction: .row, justify-content: .end}},
+    padding-top: 4px,
+
+    formLabel = text {contents: "标签：", font-size: 13, fill: c.colors.label}
+  }
+
+  formField = frame {
+    width: 442px,
+    layout: {stack: {direction: .column, item-gap: 5px}}
+  }
+}
+
+// 表单说明文字
+export formHint = text {
+  left: 700px,
+  top: 240px,
+  width: 100%,
+  contents: "说明文字",
+  font-size: 11,
+  fill: c.colors.label-secondary
+}

@@ -1,0 +1,296 @@
+import "tokens/colors.elyx" as c
+import "icons/doc.svg" as docIcon
+import "icons/copy.svg" as copyIcon
+import "icons/external.svg" as externalIcon
+import "icons/warning.svg" as warningIcon
+import "icons/xmark-circle.svg" as xmarkIcon
+import "icons/info.svg" as infoIcon
+import "icons/check-circle.svg" as checkIcon
+import "icons/spinner.svg" as spinnerIcon
+import "icons/circle.svg" as circleIcon
+
+// 菜单行：图标 + 文字，右侧快捷键或徽标
+@variants(menuRowHighlighted)
+export menuRow = frame {
+  left: 0px,
+  top: 0px,
+  width: 300px,
+  layout: {stack: {justify-content: .space-between, align-items: .center}},
+  corner-radius: 6px,
+  padding: [5px, 10px],
+  children: [menuLead, menuTrail],
+
+  menuLead = frame {
+    layout: {stack: {align-items: .center, item-gap: 8px}},
+    children: [menuIcon, menuLabel],
+
+    menuIcon = asset {
+      width: 15px,
+      height: 15px,
+      fill: c.colors.label-secondary,
+      contents: docIcon
+    }
+
+    menuLabel = text {
+      fill: c.colors.label,
+      contents: "菜单项",
+      font-size: 13
+    }
+  }
+
+  menuTrail = text {
+    fill: c.colors.label-tertiary,
+    contents: "⌘L",
+    font-size: 12
+  }
+}
+
+menuRowHighlighted = frame : menuRow {
+  left: 0px,
+  top: 80px,
+  fill[0].color: c.colors.accent,
+
+  menuTrail {
+    fill[0].color: c.colors.white
+  }
+
+  menuLead {
+    menuLabel {
+      fill[0].color: c.colors.white
+    }
+
+    menuIcon {
+      fill[0].color: c.colors.white
+    }
+  }
+}
+
+// 信息行：左侧名称，右侧等宽数值 + 复制
+export infoRow = frame {
+  left: 400px,
+  top: 0px,
+  width: 280px,
+  layout: {stack: {justify-content: .space-between, align-items: .center}},
+  children: [infoLabel, infoValueGroup],
+
+  infoLabel = text {
+    fill: c.colors.label-secondary,
+    contents: "名称",
+    font-size: 12
+  }
+
+  infoValueGroup = frame {
+    layout: {stack: {align-items: .center, item-gap: 6px}},
+    children: [infoValue, infoCopy],
+
+    infoValue = text {
+      fill: c.colors.label,
+      contents: "127.0.0.1:1080",
+      font-size: 11.5,
+      font-family: "Menlo"
+    }
+
+    infoCopy = asset {
+      width: 12px,
+      height: 12px,
+      fill: c.colors.label-tertiary,
+      contents: copyIcon
+    }
+  }
+}
+
+// 内网站点行：字母图标 + 名称/域名 + 外链
+export siteRow = frame {
+  left: 760px,
+  top: 0px,
+  width: 300px,
+  layout: {stack: {justify-content: .space-between, align-items: .center}},
+  corner-radius: 6px,
+  padding: [5px, 10px],
+  children: [siteLead, siteOpen],
+
+  siteLead = frame {
+    layout: {stack: {align-items: .center, item-gap: 10px}},
+    children: [siteBadge, siteText],
+
+    siteBadge = frame {
+      width: 26px,
+      height: 26px,
+      layout: {stack: {justify-content: .center, align-items: .center}},
+      fill: c.colors.accent-soft,
+      corner-radius: 6px,
+      children: siteLetter,
+
+      siteLetter = text {
+        fill: c.colors.accent,
+        contents: "O",
+        font-size: 12,
+        font-style: "Semibold"
+      }
+    }
+
+    siteText = frame {
+      layout: {stack: {direction: .column, item-gap: 1px}},
+      children: [siteName, siteDomain],
+
+      siteName = text {
+        fill: c.colors.label,
+        contents: "站点名称",
+        font-size: 13
+      }
+
+      siteDomain = text {
+        fill: c.colors.label-tertiary,
+        contents: "intranet.example.com",
+        font-size: 10.5,
+        font-family: "Menlo"
+      }
+    }
+  }
+
+  siteOpen = asset {
+    width: 13px,
+    height: 13px,
+    fill: c.colors.label-tertiary,
+    contents: externalIcon
+  }
+}
+
+// 分隔线
+export divider = frame {
+  left: 400px,
+  top: 80px,
+  width: 280px,
+  height: 1px,
+  fill: c.colors.separator
+}
+
+// 分组标题
+export sectionTitle = text {
+  left: 400px,
+  top: 140px,
+  fill: c.colors.label-tertiary,
+  contents: "分组标题",
+  font-size: 11,
+  font-style: "Medium"
+}
+
+// 提示条：默认为警告
+@variants(bannerError, bannerInfo)
+export banner = frame {
+  left: 0px,
+  top: 200px,
+  width: 300px,
+  layout: {stack: {item-gap: 8px}},
+  fill: c.colors.orange-soft,
+  corner-radius: 8px,
+  padding: 10px,
+  children: [bannerIcon, bannerText],
+
+  bannerIcon = asset {
+    width: 15px,
+    height: 15px,
+    fill: c.colors.orange,
+    contents: warningIcon
+  }
+
+  bannerText = frame {
+    width: 250px,
+    layout: {stack: {direction: .column, item-gap: 2px}},
+    children: [bannerTitle, bannerMessage],
+
+    bannerTitle = text {
+      fill: c.colors.label,
+      contents: "提示标题",
+      font-size: 12,
+      font-style: "Semibold"
+    }
+
+    bannerMessage = text {
+      width: 100%,
+      fill: c.colors.label-secondary,
+      contents: "提示的详细说明文字。",
+      font-size: 11.5
+    }
+  }
+}
+
+bannerError = frame : banner {
+  left: 0px,
+  top: 320px,
+  fill[0].color: c.colors.red-soft,
+
+  bannerIcon {
+    fill[0].color: c.colors.red,
+    contents: xmarkIcon
+  }
+}
+
+bannerInfo = frame : banner {
+  left: 0px,
+  top: 440px,
+  fill[0].color: c.colors.accent-soft,
+
+  bannerIcon {
+    fill[0].color: c.colors.accent,
+    contents: infoIcon
+  }
+}
+
+// 连接步骤：默认为已完成
+@variants(stepActive, stepPending)
+export stepRow = frame {
+  left: 400px,
+  top: 200px,
+  width: 280px,
+  layout: {stack: {align-items: .center, item-gap: 8px}},
+  children: [stepIcon, stepLabel, stepMeta],
+
+  stepIcon = asset {
+    width: 15px,
+    height: 15px,
+    fill: c.colors.green,
+    contents: checkIcon
+  }
+
+  stepLabel = text {
+    fill: c.colors.label,
+    contents: "步骤",
+    font-size: 13
+  }
+
+  stepMeta = text {
+    fill: c.colors.label-tertiary,
+    contents: "0.2s",
+    font-size: 10.5,
+    font-family: "Menlo"
+  }
+}
+
+stepActive = frame : stepRow {
+  left: 400px,
+  top: 280px,
+
+  stepIcon {
+    fill[0].color: c.colors.accent,
+    contents: spinnerIcon
+  }
+
+  stepLabel {
+    font-style: "Medium"
+  }
+}
+
+stepPending = frame : stepRow {
+  left: 400px,
+  top: 360px,
+
+  stepIcon {
+    fill[0].color: c.colors.label-tertiary,
+    contents: circleIcon
+  }
+
+  stepLabel {
+    fill[0].color: c.colors.label-tertiary
+  }
+}

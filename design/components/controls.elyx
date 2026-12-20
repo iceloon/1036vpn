@@ -1,0 +1,259 @@
+import "tokens/colors.elyx" as c
+
+// 状态胶囊：圆点 + 文字
+@variants(pillConnecting, pillError, pillIdle)
+export pill = frame {
+  left: 0px,
+  top: 0px,
+  layout: {stack: {align-items: .center, item-gap: 5px}},
+  fill: c.colors.green-soft,
+  corner-radius: 10px,
+  padding: [2px, 8px],
+  children: [pillDot, pillLabel],
+
+  pillDot = shape {
+    width: 7px,
+    height: 7px,
+    fill: c.colors.green,
+    type: .ellipse
+  }
+
+  pillLabel = text {
+    fill: c.colors.green,
+    contents: "已连接",
+    font-size: 11,
+    font-style: "Medium"
+  }
+}
+
+pillConnecting = frame : pill {
+  left: 0px,
+  top: 80px,
+  fill[0].color: c.colors.orange-soft,
+
+  pillDot {
+    fill[0].color: c.colors.orange
+  }
+
+  pillLabel {
+    fill[0].color: c.colors.orange,
+    contents: "连接中"
+  }
+}
+
+pillError = frame : pill {
+  left: 0px,
+  top: 160px,
+  fill[0].color: c.colors.red-soft,
+
+  pillDot {
+    fill[0].color: c.colors.red
+  }
+
+  pillLabel {
+    fill[0].color: c.colors.red,
+    contents: "连接失败"
+  }
+}
+
+pillIdle = frame : pill {
+  left: 0px,
+  top: 240px,
+  fill[0].color: c.colors.gray-soft,
+
+  pillDot {
+    fill[0].color: c.colors.gray
+  }
+
+  pillLabel {
+    fill[0].color: c.colors.label-secondary,
+    contents: "未连接"
+  }
+}
+
+// 开关（macOS 样式）
+@variants(toggleOff)
+export toggle = frame {
+  left: 160px,
+  top: 0px,
+  width: 38px,
+  height: 22px,
+  fill: c.colors.green,
+  corner-radius: 11px,
+  children: knob,
+
+  knob = shape {
+    left: 18px,
+    top: 2px,
+    width: 18px,
+    height: 18px,
+    fill: c.colors.white,
+    shadow: {
+      drop-shadow: {
+        color: rgb(0%, 0%, 0%, 22%),
+        offset: point(0px, 1px),
+        blur-radius: 2px
+      }
+    },
+    type: .ellipse
+  }
+}
+
+toggleOff = frame : toggle {
+  left: 160px,
+  top: 80px,
+  fill[0].color: rgb(85.098%, 85.098%, 87.0588%),
+
+  knob {
+    left: 2px
+  }
+}
+
+// 按钮：默认为次要按钮（白底描边）
+@variants(buttonPrimary, buttonDestructive)
+export button = frame {
+  left: 280px,
+  top: 0px,
+  layout: {
+    stack: {justify-content: .center, align-items: .center, item-gap: 6px}
+  },
+  fill: c.colors.white,
+  border: {color: c.colors.control-border, width: 0.5px},
+  shadow: {
+    drop-shadow: {
+      color: rgb(0%, 0%, 0%, 6%),
+      offset: point(0px, 0.5px),
+      blur-radius: 1px
+    }
+  },
+  corner-radius: 6px,
+  padding: [4px, 12px],
+  children: buttonLabel,
+
+  buttonLabel = text {
+    fill: c.colors.label,
+    contents: "按钮",
+    font-size: 13
+  }
+}
+
+buttonPrimary = frame : button {
+  left: 280px,
+  top: 80px,
+  border[0].visible: .false,
+  fill[0].color: c.colors.accent,
+
+  buttonLabel {
+    fill[0].color: c.colors.white,
+    contents: "主要按钮"
+  }
+}
+
+buttonDestructive = frame : button {
+  left: 280px,
+  top: 160px,
+
+  buttonLabel {
+    fill[0].color: c.colors.red,
+    contents: "断开连接"
+  }
+}
+
+// 分段控件（两段）
+export segmented = frame {
+  left: 460px,
+  top: 0px,
+  layout: {stack: {align-items: .center, item-gap: 2px}},
+  fill: c.colors.gray-soft,
+  corner-radius: 7px,
+  padding: 2px,
+  children: [segmentA, segmentB],
+
+  segmentA = frame {
+    width: 50%,
+    layout: {stack: {justify-content: .center, align-items: .center}},
+    fill: c.colors.white,
+    shadow: {
+      drop-shadow: {
+        color: rgb(0%, 0%, 0%, 12%),
+        offset: point(0px, 1px),
+        blur-radius: 2px
+      }
+    },
+    corner-radius: 5px,
+    padding: [3px, 10px],
+    children: segmentALabel,
+
+    segmentALabel = text {
+      fill: c.colors.label,
+      contents: "选项一",
+      font-size: 12,
+      font-style: "Medium"
+    }
+  }
+
+  segmentB = frame {
+    width: 50%,
+    layout: {stack: {justify-content: .center, align-items: .center}},
+    corner-radius: 5px,
+    padding: [3px, 10px],
+    children: segmentBLabel,
+
+    segmentBLabel = text {
+      fill: c.colors.label-secondary,
+      contents: "选项二",
+      font-size: 12
+    }
+  }
+}
+
+// 输入框
+@variants(textFieldFocused)
+export textField = frame {
+  left: 680px,
+  top: 0px,
+  width: 240px,
+  layout: {stack: {align-items: .center}},
+  fill: c.colors.white,
+  border: {color: c.colors.control-border, width: 0.5px},
+  corner-radius: 5px,
+  padding: [4px, 8px],
+  children: fieldText,
+
+  fieldText = text {
+    fill: c.colors.label,
+    contents: "输入内容",
+    font-size: 13
+  }
+}
+
+textFieldFocused = frame : textField {
+  left: 680px,
+  top: 80px,
+  border[0].color: c.colors.accent,
+  border[0].width: 1,
+  shadow[0].drop-shadow.blur-radius: 0px,
+  shadow[0].drop-shadow.color: opacity(c.colors.accent, 30%),
+  shadow[0].drop-shadow.offset: [0px, 0px],
+  shadow[0].drop-shadow.spread: 3px
+}
+
+// 进度条
+export progressBar = frame {
+  left: 680px,
+  top: 160px,
+  width: 240px,
+  height: 6px,
+  fill: c.colors.gray-soft,
+  corner-radius: 3px,
+  children: progressFill,
+
+  progressFill = frame {
+    left: 0px,
+    top: 0px,
+    width: 62%,
+    height: 6px,
+    fill: c.colors.accent,
+    corner-radius: 3px
+  }
+}

@@ -1,0 +1,171 @@
+import "tokens/colors.elyx" as c
+import "components/controls.elyx" as controls
+import "components/rows.elyx" as rows
+import "blocks/window.elyx" as win
+import "blocks/kernel.elyx" as kernel
+
+settingsKernelUpdating = frame : win.settingsWindow {
+  doc: "设置 › 内核：正在下载并安装 v1.3.2",
+  left: 0px,
+  top: 0px,
+
+  windowBody {
+    overrides: [
+      insert(currentKernelUpdating, after = .nil),
+      insert(progressCard, after = currentKernelUpdating),
+      insert(updatingNote, after = progressCard)
+    ]
+  }
+
+  toolbar {
+    @with-variant(win.tabSelected)
+    tabKernel {}
+
+    @with-variant(win.tab)
+    tabAccount {}
+  }
+
+  titleBar {
+    windowTitle {
+      contents: "内核"
+    }
+  }
+}
+
+currentKernelUpdating = frame : kernel.kernelCard {
+  @with-variant(controls.pillConnecting)
+  kernelStatus {
+    pillLabel {
+      contents: "更新中"
+    }
+  }
+}
+
+progressCard = frame {
+  doc: "任一步失败即中止，保留旧内核不动；替换后若新内核启动失败自动回滚",
+  width: 100%,
+  layout: {stack: {direction: .column, item-gap: 12px}},
+  fill: c.colors.surface,
+  border: {color: c.colors.control-border, width: 0.5px},
+  corner-radius: 9px,
+  padding: [14px, 16px],
+  children: [progressTop, progressTrack, progressSteps, progressActions],
+
+  progressTop = frame {
+    width: 100%,
+    layout: {stack: {justify-content: .space-between, align-items: .center}},
+    children: [progressTitle, progressValue],
+
+    progressTitle = text {
+      fill: c.colors.label,
+      contents: "正在更新到 v1.3.2",
+      font-size: 13,
+      font-style: "Semibold"
+    }
+
+    progressValue = text {
+      fill: c.colors.label-secondary,
+      contents: "3.2 MB / 5.2 MB · 1.4 MB/s",
+      font-size: 11,
+      font-family: "Menlo"
+    }
+  }
+
+  progressTrack = frame : controls.progressBar {
+    left: 0px,
+    top: 0px,
+    width: 100%
+  }
+
+  progressSteps = frame {
+    width: 100%,
+    layout: {stack: {direction: .column, item-gap: 8px}},
+    children: [stepDownload, stepVerify, stepReplace, stepRestart],
+
+    stepDownload = frame : rows.stepActive {
+      left: 0px,
+      top: 0px,
+      width: 100%,
+
+      stepLabel {
+        contents: "下载 zju-connect-darwin-arm64.zip"
+      }
+
+      stepMeta {
+        contents: "62%"
+      }
+    }
+
+    stepVerify = frame : rows.stepPending {
+      left: 0px,
+      top: 0px,
+      width: 100%,
+
+      stepMeta {
+        display: .none
+      }
+
+      stepLabel {
+        contents: "校验 SHA-256"
+      }
+    }
+
+    stepReplace = frame : rows.stepPending {
+      left: 0px,
+      top: 0px,
+      width: 100%,
+
+      stepMeta {
+        display: .none
+      }
+
+      stepLabel {
+        contents: "替换内核（旧版本备份为 v1.3.1）"
+      }
+    }
+
+    stepRestart = frame : rows.stepPending {
+      left: 0px,
+      top: 0px,
+      width: 100%,
+
+      stepMeta {
+        display: .none
+      }
+
+      stepLabel {
+        contents: "重新连接 VPN"
+      }
+    }
+  }
+
+  progressActions = frame {
+    width: 100%,
+    layout: {stack: {justify-content: .end}},
+    children: cancelUpdate,
+
+    cancelUpdate = frame : controls.button {
+      buttonLabel {
+        contents: "取消更新"
+      }
+    }
+  }
+}
+
+updatingNote = frame : rows.bannerInfo {
+  left: 0px,
+  top: 0px,
+  width: 100%,
+
+  bannerText {
+    width: 500px,
+
+    bannerTitle {
+      contents: "VPN 会短暂断开"
+    }
+
+    bannerMessage {
+      contents: "替换内核时会停止当前连接，完成后自动重连，通常不超过 5 秒。"
+    }
+  }
+}
